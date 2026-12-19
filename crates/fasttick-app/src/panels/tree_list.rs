@@ -139,9 +139,9 @@ pub fn show(ui: &mut Ui, cx: &mut PanelContext<'_>) {
         None => (rows(&doc.runtime, linking), doc.main_instance),
     };
     let several_files = editable && {
-        let mut names = files.clone();
-        names.dedup();
-        names.len() > 1
+        let mut ids = row_files.clone();
+        ids.dedup();
+        ids.len() > 1
     };
     ui.label(RichText::new(&doc.title).strong());
     ui.label(
@@ -212,103 +212,246 @@ pub fn show(ui: &mut Ui, cx: &mut PanelContext<'_>) {
             });
         });
     }
+
+    // Group rows by file when a project has several files, so each file can
+    // be collapsed or expanded individually or all at once.
+    let mut set_all_open: Option<bool> = None;
+    let (file_groups, flat_rows) = if several_files {
+        let groups = group_by_file(list, &row_files, &files);
+        let mut any_open = false;
+        let mut any_closed = false;
+        for group in &groups {
+            let id = file_group_id(doc_id, group.file);
+            let open = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                id,
+                true,
+            )
+            .is_open();
+            any_open |= open;
+            any_closed |= !open;
+        }
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(any_open, egui::Button::new("Collapse all").small())
+                .on_hover_text("Collapse all file groups")
+                .clicked()
+            {
+                set_all_open = Some(false);
+            }
+            if ui
+                .add_enabled(any_closed, egui::Button::new("Expand all").small())
+                .on_hover_text("Expand all file groups")
+                .clicked()
+            {
+                set_all_open = Some(true);
+            }
+        });
+        (groups, Vec::new())
+    } else {
+        (Vec::new(), list)
+    };
+
     ui.separator();
+    let row_ctx = RowContext {
+        view_id,
+        doc_id,
+        current,
+        main,
+        mains: &mains,
+        editable,
+        linking,
+    };
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            for (position, row) in list.into_iter().enumerate() {
-                let row_file = row_files.get(position).copied();
-                if several_files
-                    && files.get(position) != position.checked_sub(1).and_then(|p| files.get(p))
-                {
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(files.get(position).map_or("", String::as_str))
-                            .small()
-                            .strong(),
-                    );
+            if several_files {
+                for group in file_groups {
+                    let id = file_group_id(doc_id, group.file);
+                    let mut state =
+                        egui::collapsing_header::CollapsingState::load_with_default_open(
+                            ui.ctx(),
+                            id,
+                            true,
+                        );
+                    if let Some(open) = set_all_open {
+                        state.set_open(open);
+                    }
+                    let is_open = state.is_open();
+                    let has_current = group.rows.iter().any(|r| r.instance == current);
+                    let (_, header, _) = state
+                        .show_header(ui, |ui| {
+                            let mut label = RichText::new(&group.name).small().strong();
+                            if has_current && !is_open {
+                                label = label.color(ui.visuals().hyperlink_color);
+                            }
+                            let clicked = ui
+                                .add(egui::Label::new(label).sense(egui::Sense::click()))
+                                .clicked();
+                            ui.label(
+                                RichText::new(format!("({})", group.rows.len()))
+                                    .small()
+                                    .weak(),
+                            );
+                            clicked
+                        })
+                        .body(|ui| {
+                            for row in group.rows {
+                                show_row(ui, &row_ctx, &row, Some(group.file), cx.actions);
+                            }
+                        });
+                    if header.inner {
+                        let mut state =
+                            egui::collapsing_header::CollapsingState::load_with_default_open(
+                                ui.ctx(),
+                                id,
+                                true,
+                            );
+                        state.toggle(ui);
+                        state.store(ui.ctx());
+                    }
                 }
-                ui.horizontal(|ui| {
-                    ui.add_space(row.depth as f32 * 14.0);
-                    let selected = linking == SubtreeLinking::ByTreeId && row.instance == current;
-                    let mut text = RichText::new(&row.tree_id);
-                    if row.instance == main {
-                        text = text.strong();
-                    }
-                    let response = ui.selectable_label(selected, text);
-                    let response = if row.path.is_empty() {
-                        response
-                    } else {
-                        response.on_hover_text(&row.path)
-                    };
-                    if !row.path.is_empty() {
-                        ui.label(RichText::new(&row.path).small().weak());
-                    }
-                    if editable && mains.contains(&row.instance) {
-                        ui.label(RichText::new("main").small().weak())
-                            .on_hover_text("main_tree_to_execute of the file");
-                    }
-                    if response.clicked() {
-                        match linking {
-                            SubtreeLinking::ByTreeId => {
-                                cx.actions
-                                    .push(AppAction::SetViewRoot(view_id, row.instance));
-                            }
-                            SubtreeLinking::ByInstance => {
-                                cx.actions
-                                    .push(AppAction::RevealInstance(view_id, row.instance));
-                            }
-                        }
-                    }
-                    response.context_menu(|ui| {
-                        if ui.button("Open in a new tab").clicked() {
-                            cx.actions
-                                .push(AppAction::OpenTreeInNewTab(doc_id, row.instance));
-                            ui.close();
-                        }
-                        if !editable {
-                            return;
-                        }
-                        ui.separator();
-                        let edit = |op: EditOp| AppAction::Edit(view_id, op);
-                        if ui
-                            .add_enabled(
-                                !mains.contains(&row.instance),
-                                egui::Button::new("Set as main tree"),
-                            )
-                            .clicked()
-                        {
-                            cx.actions.push(edit(EditOp::SetMainTree {
-                                id: row.tree_id.clone(),
-                                file: row_file,
-                            }));
-                            ui.close();
-                        }
-                        if ui.button("Rename…").clicked() {
-                            cx.actions.push(AppAction::PromptName {
-                                view: view_id,
-                                purpose: NamePurpose::RenameTree {
-                                    old: row.tree_id.clone(),
-                                    file: row_file,
-                                },
-                            });
-                            ui.close();
-                        }
-                        if ui
-                            .button("Delete tree")
-                            .on_hover_text("Undo brings it back.")
-                            .clicked()
-                        {
-                            cx.actions.push(edit(EditOp::DeleteTree {
-                                id: row.tree_id.clone(),
-                                file: row_file,
-                            }));
-                            ui.close();
-                        }
-                    });
-                });
+            } else {
+                for (position, row) in flat_rows.into_iter().enumerate() {
+                    let row_file = row_files.get(position).copied();
+                    show_row(ui, &row_ctx, &row, row_file, cx.actions);
+                }
             }
         });
+}
+
+struct FileGroup {
+    file: fasttick_core::project::FileId,
+    name: String,
+    rows: Vec<TreeRow>,
+}
+
+fn file_group_id(
+    doc_id: crate::documents::DocId,
+    file: fasttick_core::project::FileId,
+) -> egui::Id {
+    egui::Id::new(("tree_list_file", doc_id, file))
+}
+
+fn group_by_file(
+    rows: Vec<TreeRow>,
+    row_files: &[fasttick_core::project::FileId],
+    file_names: &[String],
+) -> Vec<FileGroup> {
+    let mut groups: Vec<FileGroup> = Vec::new();
+    for (position, row) in rows.into_iter().enumerate() {
+        let Some(&file) = row_files.get(position) else {
+            continue;
+        };
+        if let Some(last) = groups.last_mut()
+            && last.file == file
+        {
+            last.rows.push(row);
+        } else {
+            let name = file_names.get(position).cloned().unwrap_or_default();
+            groups.push(FileGroup {
+                file,
+                name,
+                rows: vec![row],
+            });
+        }
+    }
+    groups
+}
+
+struct RowContext<'a> {
+    view_id: crate::documents::ViewId,
+    doc_id: crate::documents::DocId,
+    current: InstanceIndex,
+    main: InstanceIndex,
+    mains: &'a [InstanceIndex],
+    editable: bool,
+    linking: SubtreeLinking,
+}
+
+fn show_row(
+    ui: &mut Ui,
+    rc: &RowContext<'_>,
+    row: &TreeRow,
+    row_file: Option<fasttick_core::project::FileId>,
+    actions: &mut Vec<AppAction>,
+) {
+    ui.horizontal(|ui| {
+        ui.add_space(row.depth as f32 * 14.0);
+        let selected = rc.linking == SubtreeLinking::ByTreeId && row.instance == rc.current;
+        let mut text = RichText::new(&row.tree_id);
+        if row.instance == rc.main {
+            text = text.strong();
+        }
+        let response = ui.selectable_label(selected, text);
+        let response = if row.path.is_empty() {
+            response
+        } else {
+            response.on_hover_text(&row.path)
+        };
+        if !row.path.is_empty() {
+            ui.label(RichText::new(&row.path).small().weak());
+        }
+        if rc.editable && rc.mains.contains(&row.instance) {
+            ui.label(RichText::new("main").small().weak())
+                .on_hover_text("main_tree_to_execute of the file");
+        }
+        if response.clicked() {
+            match rc.linking {
+                SubtreeLinking::ByTreeId => {
+                    actions.push(AppAction::SetViewRoot(rc.view_id, row.instance));
+                }
+                SubtreeLinking::ByInstance => {
+                    actions.push(AppAction::RevealInstance(rc.view_id, row.instance));
+                }
+            }
+        }
+        response.context_menu(|ui| {
+            if ui.button("Open in a new tab").clicked() {
+                actions.push(AppAction::OpenTreeInNewTab(rc.doc_id, row.instance));
+                ui.close();
+            }
+            if !rc.editable {
+                return;
+            }
+            ui.separator();
+            let edit = |op: EditOp| AppAction::Edit(rc.view_id, op);
+            if ui
+                .add_enabled(
+                    !rc.mains.contains(&row.instance),
+                    egui::Button::new("Set as main tree"),
+                )
+                .clicked()
+            {
+                actions.push(edit(EditOp::SetMainTree {
+                    id: row.tree_id.clone(),
+                    file: row_file,
+                }));
+                ui.close();
+            }
+            if ui.button("Rename…").clicked() {
+                actions.push(AppAction::PromptName {
+                    view: rc.view_id,
+                    purpose: NamePurpose::RenameTree {
+                        old: row.tree_id.clone(),
+                        file: row_file,
+                    },
+                });
+                ui.close();
+            }
+            if ui
+                .button("Delete tree")
+                .on_hover_text("Undo brings it back.")
+                .clicked()
+            {
+                actions.push(edit(EditOp::DeleteTree {
+                    id: row.tree_id.clone(),
+                    file: row_file,
+                }));
+                ui.close();
+            }
+        });
+    });
 }
 
 #[cfg(test)]

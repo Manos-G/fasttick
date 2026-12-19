@@ -40,6 +40,7 @@ use crate::canvas::{
 };
 use crate::dialogs::{
     self, ConnectChoice, ConnectForm, NamePrompt, Notice, NoticeLevel, PromptChoice,
+    RenamePortPrompt,
 };
 use crate::dock::{self, Tab};
 use crate::documents::{DocId, DocKind, ViewId, ViewOptions, Workspace};
@@ -235,6 +236,7 @@ pub struct FastTickApp {
     show_shortcuts: bool,
     connect_form: Option<ConnectForm>,
     name_prompt: Option<NamePrompt>,
+    rename_port_prompt: Option<RenamePortPrompt>,
     model_form: Option<crate::model_dialog::ModelForm>,
     add_popup: Option<crate::add_popup::AddPopup>,
     command_search: Option<crate::command_search::CommandSearch>,
@@ -302,6 +304,7 @@ impl FastTickApp {
             show_shortcuts: false,
             connect_form: None,
             name_prompt: None,
+            rename_port_prompt: None,
             model_form: None,
             add_popup: None,
             command_search: None,

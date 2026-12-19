@@ -84,5 +84,7 @@ pub use editor::{
 pub use error::{CommandError, NameKind};
 pub use history::{Coalesce, CoalesceKey, DEFAULT_MAX_DEPTH, History, HistoryError};
 pub use nodes::Condition;
-pub use subtree::NewSubTree;
+pub use subtree::{
+    NewSubTree, RenamePortScope, RenamedSubTreePort, SubTreePortUses, count_subtree_port_uses,
+};
 pub use transaction::{Edit, FileGeneration, Transaction};

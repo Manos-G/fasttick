@@ -644,6 +644,50 @@ pub fn assignment_for(statement: &str) -> Option<String> {
     }
 }
 
+/// True if `name` is a valid local blackboard identifier in the BT.CPP
+/// script language (not empty, not `true` or `false`, starts with an ASCII
+/// letter or `_`, followed by ASCII letters, digits or `_`).
+pub fn is_script_identifier(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    let Some(&first) = bytes.first() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == b'_')
+        && bytes[1..].iter().all(|&b| is_ident_char(b))
+        && name != "true"
+        && name != "false"
+}
+
+/// Counts how many identifier tokens in `script` equal `name`.
+pub fn count_identifier(script: &str, name: &str) -> usize {
+    tokenize(script)
+        .into_iter()
+        .filter(|t| t.kind == TokenKind::Identifier && &script[t.text.clone()] == name)
+        .count()
+}
+
+/// Replaces every identifier token equal to `old` in `script` with `new`.
+/// Returns `None` if `old` does not appear as an identifier, if `old == new`,
+/// or if `new` is not a valid script identifier (see [`is_script_identifier`]).
+pub fn rename_identifier(script: &str, old: &str, new: &str) -> Option<String> {
+    if old == new || !is_script_identifier(new) {
+        return None;
+    }
+    let ranges: Vec<Range<usize>> = tokenize(script)
+        .into_iter()
+        .filter(|t| t.kind == TokenKind::Identifier && &script[t.text.clone()] == old)
+        .map(|t| t.text)
+        .collect();
+    if ranges.is_empty() {
+        return None;
+    }
+    let mut out = script.to_owned();
+    for range in ranges.into_iter().rev() {
+        out.replace_range(range, new);
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -767,5 +811,26 @@ mod tests {
         assert_eq!(assignment_for("@key==1").as_deref(), Some("@key:=1"));
         assert_eq!(assignment_for("x > 1"), None);
         assert_eq!(assignment_for("1 == x"), None);
+    }
+
+    #[test]
+    fn rename_script_identifiers() {
+        assert!(is_script_identifier("goal"));
+        assert!(is_script_identifier("_goal_2"));
+        assert!(!is_script_identifier(""));
+        assert!(!is_script_identifier("@goal"));
+        assert!(!is_script_identifier("my-goal"));
+        assert!(!is_script_identifier("true"));
+        assert!(!is_script_identifier("false"));
+
+        let s = "goal == 1 && @goal == 2 && msg == 'goal' && goal_2 := goal + 1";
+        assert_eq!(count_identifier(s, "goal"), 2);
+        assert_eq!(
+            rename_identifier(s, "goal", "target").as_deref(),
+            Some("target == 1 && @goal == 2 && msg == 'goal' && goal_2 := target + 1")
+        );
+        assert_eq!(rename_identifier(s, "missing", "target"), None);
+        assert_eq!(rename_identifier(s, "goal", "goal"), None);
+        assert_eq!(rename_identifier(s, "goal", "bad-name"), None);
     }
 }

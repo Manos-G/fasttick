@@ -195,7 +195,17 @@ pub fn show(
         subtree: &subtree_keys,
         local: &local_keys,
     };
-    ports(ui, &element, model, keys, node, &node_problems, &mut edit);
+    let mut rename_port = None;
+    ports(
+        ui,
+        &element,
+        model,
+        keys,
+        node,
+        &node_problems,
+        &mut edit,
+        &mut rename_port,
+    );
 
     // Conditions.
     ui.add_space(8.0);
@@ -285,6 +295,9 @@ pub fn show(
     // The "find" button of a port with a blackboard key.
     if let Some(key) = ui.data_mut(|d| d.remove_temp::<String>(egui::Id::new(FIND_KEY))) {
         actions.push(AppAction::FindKey(key));
+    }
+    if let Some(old) = rename_port {
+        actions.push(AppAction::PromptRenamePort { view, node, old });
     }
 }
 
@@ -423,6 +436,7 @@ struct Keys<'a> {
     local: &'a [String],
 }
 
+#[allow(clippy::too_many_arguments)]
 fn ports(
     ui: &mut Ui,
     element: &NodeView<'_>,
@@ -431,8 +445,10 @@ fn ports(
     node: NodeId,
     problems: &[&Problem],
     edit: &mut dyn FnMut(EditOp),
+    rename_port: &mut Option<String>,
 ) {
     // A tree without a declared model accepts all remappings.
+    let is_subtree = element.is_subtree();
     let declared =
         model.is_some_and(|(_, source)| !matches!(source, ModelSource::InferredSubTree(_)));
     let model = model.map(|(m, _)| m);
@@ -467,20 +483,29 @@ fn ports(
             tip.push_str(&format!(".\n{description}"));
         }
         let value = element.attribute(&port.name);
-        let label_id = port_header(ui, node, &port.name, value, keys.local, edit, |ui| {
-            ui.label(RichText::new(direction_tag(port.direction)).small().weak())
-                .on_hover_text(direction_text(port.direction));
-            let id = ui.label(label).on_hover_text(&tip).id;
-            if required {
-                ui.label(RichText::new("*").color(ui.visuals().warn_fg_color))
-                    .on_hover_text("Required");
-            }
-            if let Some(type_name) = &port.type_name {
-                ui.label(RichText::new(short_type(type_name)).small().weak())
-                    .on_hover_text(type_name);
-            }
-            id
-        });
+        let label_id = port_header(
+            ui,
+            node,
+            &port.name,
+            value,
+            keys.local,
+            is_subtree.then_some(&mut *rename_port),
+            edit,
+            |ui| {
+                ui.label(RichText::new(direction_tag(port.direction)).small().weak())
+                    .on_hover_text(direction_text(port.direction));
+                let id = ui.label(label).on_hover_text(&tip).id;
+                if required {
+                    ui.label(RichText::new("*").color(ui.visuals().warn_fg_color))
+                        .on_hover_text("Required");
+                }
+                if let Some(type_name) = &port.type_name {
+                    ui.label(RichText::new(short_type(type_name)).small().weak())
+                        .on_hover_text(type_name);
+                }
+                id
+            },
+        );
         if let Some(description) = &port.description {
             ui.label(RichText::new(description).small().weak());
         }
@@ -495,16 +520,25 @@ fn ports(
         ui.add_space(6.0);
     }
     for (name, value) in &extra {
-        let label_id = port_header(ui, node, name, Some(value), keys.local, edit, |ui| {
-            let id = ui.label(RichText::new(name).monospace()).id;
-            if tree_keys.contains(name) {
-                ui.label(RichText::new("key of the tree").small().weak());
-            } else if declared {
-                ui.label(RichText::new("?").color(ui.visuals().warn_fg_color))
-                    .on_hover_text("The model of this type has no port with this name.");
-            }
-            id
-        });
+        let label_id = port_header(
+            ui,
+            node,
+            name,
+            Some(value),
+            keys.local,
+            is_subtree.then_some(&mut *rename_port),
+            edit,
+            |ui| {
+                let id = ui.label(RichText::new(name).monospace()).id;
+                if tree_keys.contains(name) {
+                    ui.label(RichText::new("key of the tree").small().weak());
+                } else if declared {
+                    ui.label(RichText::new("?").color(ui.visuals().warn_fg_color))
+                        .on_hover_text("The model of this type has no port with this name.");
+                }
+                id
+            },
+        );
         port_field(ui, label_id, node, name, Some(value), "", edit);
         inline_problems(ui, problems, name);
         ui.add_space(6.0);
@@ -515,15 +549,24 @@ fn ports(
         if element.attribute(key).is_some() || model.is_some_and(|m| m.port(key).is_some()) {
             continue;
         }
-        let label_id = port_header(ui, node, key, None, keys.local, edit, |ui| {
-            let id = ui.label(RichText::new(key).monospace()).id;
-            ui.label(RichText::new("key of the tree").small().weak())
-                .on_hover_text(
-                    "The tree uses this blackboard key. Type a value or {key} of this \
-                     tree to connect it.",
-                );
-            id
-        });
+        let label_id = port_header(
+            ui,
+            node,
+            key,
+            None,
+            keys.local,
+            is_subtree.then_some(&mut *rename_port),
+            edit,
+            |ui| {
+                let id = ui.label(RichText::new(key).monospace()).id;
+                ui.label(RichText::new("key of the tree").small().weak())
+                    .on_hover_text(
+                        "The tree uses this blackboard key. Type a value or {key} of this \
+                         tree to connect it.",
+                    );
+                id
+            },
+        );
         let hint = if autoremap {
             format!("{{{key}}} (automatic)")
         } else {
@@ -538,12 +581,14 @@ fn ports(
 /// The line above a port field: the name (from `name_ui`, which returns
 /// the ID of the name label), then at the right the reference toggle and
 /// the remove button. Returns the ID of the name label.
+#[allow(clippy::too_many_arguments)]
 fn port_header(
     ui: &mut Ui,
     node: NodeId,
     port: &str,
     value: Option<&str>,
     keys: &[String],
+    rename_port: Option<&mut Option<String>>,
     edit: &mut dyn FnMut(EditOp),
     name_ui: impl FnOnce(&mut Ui) -> egui::Id,
 ) -> egui::Id {
@@ -561,6 +606,14 @@ fn port_header(
                     port: port.to_owned(),
                     value: None,
                 });
+            }
+            if let Some(rename) = rename_port
+                && ui
+                    .small_button("rename")
+                    .on_hover_text(format!("Rename port {port}…"))
+                    .clicked()
+            {
+                *rename = Some(port.to_owned());
             }
             let current = value.unwrap_or("");
             let is_reference = blackboard_pointer(current).is_some();

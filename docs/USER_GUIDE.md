@@ -266,7 +266,10 @@ keeps only the tree of the last file that it loads. Give each different
 tree its own ID.
 
 The **Trees** panel shows the trees of each file. Click a tree to show it.
-The word "main" marks the `main_tree_to_execute` of each file.
+The word "main" marks the `main_tree_to_execute` of each file. When a
+project has more than one file, each file is a collapsible group (click
+its arrow or file name to collapse or expand it), and **Collapse all** /
+**Expand all** fold or unfold every file at once.
 
 To add, rename or delete a tree, use **Add tree…** or right-click the tree.
 **Set as main tree** changes `main_tree_to_execute`.
@@ -383,7 +386,10 @@ Select a node. The **Inspector** shows its properties:
 - **Ports and remappings** (SubTree nodes): the ports of the model of the
   tree, the remappings of the node, and the blackboard keys that the tree
   uses ("key of the tree"). Type a value or `{key}` in the field of a key
-  to connect it.
+  to connect it. Click **rename** on a port to rename it, with the option
+  to update only this SubTree node or also rename it across all other
+  SubTree instances, every use inside the target tree (ports, conditions
+  and scripts), and its declared model—all in one undo step.
 - **Remapping** (SubTree nodes): **Automatic (_autoremap)**.
 - **Pre- and post-conditions**: one script for each condition. An empty
   script removes the condition. FastTick checks each script with the

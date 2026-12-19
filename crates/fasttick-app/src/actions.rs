@@ -67,6 +67,15 @@ pub enum AppAction {
         /// What the name is for.
         purpose: NamePurpose,
     },
+    /// Asks for a new name and scope to rename a port/remapping of a `<SubTree>` node.
+    PromptRenamePort {
+        /// The edit view.
+        view: ViewId,
+        /// The `<SubTree>` node.
+        node: fasttick_core::xml::NodeId,
+        /// The current port name.
+        old: String,
+    },
     /// Adds the XML files of the folder that have the missing trees and
     /// node models of a document.
     AddMissingFiles(DocId),

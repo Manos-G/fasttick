@@ -106,6 +106,57 @@ impl FastTickApp {
                         focused: false,
                     });
                 }
+                AppAction::PromptRenamePort { view, node, old } => {
+                    self.rename_port_prompt = crate::edit_ops::view_file(&self.workspace, view)
+                        .zip(
+                            self.workspace
+                                .doc_of_view(view)
+                                .and_then(|d| d.editor.as_deref()),
+                        )
+                        .and_then(|(file, editor)| {
+                            let bt = editor.project().file(file)?;
+                            let element = fasttick_core::bt::NodeView::new(bt.doc(), node)?;
+                            if !element.is_subtree() {
+                                return None;
+                            }
+                            let tree_id = element.subtree_id().map(str::to_owned);
+                            let has_on_node = element.attribute(&old).is_some();
+                            let existing_on_node: Vec<String> = element
+                                .attributes()
+                                .filter(|a| a.class == fasttick_core::bt::AttributeClass::Port)
+                                .map(|a| a.name.to_owned())
+                                .collect();
+                            let uses = tree_id
+                                .as_deref()
+                                .map(|id| {
+                                    fasttick_core::edit::count_subtree_port_uses(
+                                        editor.project(),
+                                        file,
+                                        node,
+                                        id,
+                                        &old,
+                                    )
+                                })
+                                .unwrap_or_default();
+                            let scope = if uses.tree_found || uses.model_port {
+                                fasttick_core::edit::RenamePortScope::SubTreeAndTree
+                            } else {
+                                fasttick_core::edit::RenamePortScope::SubTreeNodeOnly
+                            };
+                            Some(RenamePortPrompt {
+                                view,
+                                node,
+                                tree_id,
+                                value: old.clone(),
+                                old,
+                                has_on_node,
+                                existing_on_node,
+                                uses,
+                                scope,
+                                focused: false,
+                            })
+                        });
+                }
             }
         }
     }

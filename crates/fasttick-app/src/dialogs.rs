@@ -306,6 +306,211 @@ pub fn name_prompt(ctx: &egui::Context, prompt: &mut NamePrompt) -> (PromptChoic
     (choice, prompt.value.trim().to_owned())
 }
 
+/// The state of the "Rename SubTree port" dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenamePortPrompt {
+    /// The edit view.
+    pub view: crate::documents::ViewId,
+    /// The `<SubTree>` node.
+    pub node: fasttick_core::xml::NodeId,
+    /// The target tree ID of the `<SubTree>` node, if any.
+    pub tree_id: Option<String>,
+    /// The old port name.
+    pub old: String,
+    /// The new port name.
+    pub value: String,
+    /// True if the `<SubTree>` node currently has an attribute named `old`.
+    pub has_on_node: bool,
+    /// Other port attributes already on this `<SubTree>` node.
+    pub existing_on_node: Vec<String>,
+    /// Where `old` is used in the target `<BehaviorTree>`.
+    pub uses: fasttick_core::edit::SubTreePortUses,
+    /// Chosen rename scope.
+    pub scope: fasttick_core::edit::RenamePortScope,
+    /// True after the first frame (the text field has the focus).
+    pub focused: bool,
+}
+
+impl RenamePortPrompt {
+    /// The problem with the current name, if any.
+    pub fn problem(&self) -> Option<String> {
+        let name = self.value.trim();
+        if let Err(err) = fasttick_core::bt::names::validate_port_name(name) {
+            return Some(format!("Not a valid port name: {err}."));
+        }
+        if !fasttick_core::bt::names::is_allowed_port_name(name) {
+            return Some("A port name must start with an ASCII letter and not be reserved.".into());
+        }
+        if !fasttick_core::xml::is_valid_name(name) {
+            return Some(format!("\"{name}\" is not a valid XML attribute name."));
+        }
+        if self.has_on_node
+            && name != self.old
+            && self.existing_on_node.iter().any(|p| p == name)
+        {
+            return Some(format!("This SubTree node already has a port named {name}."));
+        }
+        None
+    }
+
+    /// True if the dialog can accept right now.
+    pub fn can_accept(&self) -> bool {
+        let name = self.value.trim();
+        name != self.old && self.problem().is_none()
+    }
+}
+
+/// Draws the "Rename SubTree port" dialog.
+pub fn rename_port_prompt(ctx: &egui::Context, prompt: &mut RenamePortPrompt) -> PromptChoice {
+    use fasttick_core::edit::RenamePortScope;
+
+    let mut choice = PromptChoice::Open;
+    let mut open = true;
+    let problem = prompt.problem();
+    let can_accept = prompt.can_accept();
+    let tree_label = prompt.tree_id.as_deref().unwrap_or("the SubTree");
+    let can_rename_in_tree = prompt.uses.tree_found || prompt.uses.model_port;
+
+    egui::Window::new(format!("Rename port {}", prompt.old))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(Align2::CENTER_CENTER, [0.0, -60.0])
+        .open(&mut open)
+        .show(ctx, |ui| {
+            ui.set_min_width(340.0);
+            ui.horizontal(|ui| {
+                let label = ui.label("Port name").id;
+                let edit = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut prompt.value)
+                            .hint_text("port_name")
+                            .desired_width(240.0),
+                    )
+                    .labelled_by(label);
+                if !prompt.focused {
+                    edit.request_focus();
+                    prompt.focused = true;
+                }
+                if edit.lost_focus()
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                    && can_accept
+                {
+                    choice = PromptChoice::Accept;
+                }
+            });
+            if let Some(problem) = &problem
+                && !prompt.value.is_empty()
+            {
+                ui.colored_label(ui.visuals().warn_fg_color, problem);
+            }
+
+            ui.add_space(8.0);
+            ui.label(RichText::new("Where to rename").strong());
+            let both_label = if prompt.uses.other_call_sites > 0 {
+                format!("All {tree_label} SubTree instances and everywhere in {tree_label}")
+            } else if prompt.has_on_node {
+                format!("This SubTree node and everywhere in {tree_label}")
+            } else {
+                format!("Everywhere in {tree_label}")
+            };
+            ui.add_enabled(
+                can_rename_in_tree,
+                egui::RadioButton::new(prompt.scope == RenamePortScope::SubTreeAndTree, both_label),
+            )
+            .on_disabled_hover_text("The project has no tree with this ID.")
+            .clicked()
+            .then(|| prompt.scope = RenamePortScope::SubTreeAndTree);
+
+            if can_rename_in_tree {
+                let mut parts = Vec::new();
+                let total = prompt.uses.total_in_tree();
+                if total > 0 {
+                    let noun = if total == 1 { "place" } else { "places" };
+                    parts.push(format!("{total} {noun} in {tree_label}"));
+                }
+                if prompt.uses.other_call_sites > 0 {
+                    let n = prompt.uses.other_call_sites;
+                    let noun = if n == 1 {
+                        "other SubTree instance"
+                    } else {
+                        "other SubTree instances"
+                    };
+                    parts.push(format!("{n} {noun}"));
+                }
+                if prompt.uses.model_port {
+                    parts.push("its declared model".to_owned());
+                }
+                let detail = if parts.is_empty() {
+                    format!("No uses of \"{}\" found in {tree_label}.", prompt.old)
+                } else {
+                    format!("Updates {}.", join_list(&parts))
+                };
+                ui.horizontal(|ui| {
+                    ui.add_space(20.0);
+                    ui.label(RichText::new(detail).small().weak());
+                });
+            }
+
+            ui.add_enabled(
+                prompt.has_on_node,
+                egui::RadioButton::new(
+                    prompt.scope == RenamePortScope::SubTreeNodeOnly,
+                    "Only this SubTree node",
+                ),
+            )
+            .on_disabled_hover_text("This port is not set on this SubTree node.")
+            .clicked()
+            .then(|| prompt.scope = RenamePortScope::SubTreeNodeOnly);
+
+            let trimmed = prompt.value.trim();
+            if prompt.scope == RenamePortScope::SubTreeAndTree
+                && prompt.uses.scripts > 0
+                && !trimmed.is_empty()
+                && problem.is_none()
+                && !fasttick_core::script::is_script_identifier(trimmed)
+            {
+                ui.add_space(4.0);
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    format!(
+                        "\"{trimmed}\" is not a valid script identifier, so script references \
+                         in {tree_label} will not be changed."
+                    ),
+                );
+            }
+
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(
+                        can_accept,
+                        egui::Button::new(RichText::new("Rename").strong()),
+                    )
+                    .clicked()
+                {
+                    choice = PromptChoice::Accept;
+                }
+                if ui.button("Cancel").clicked() {
+                    choice = PromptChoice::Cancel;
+                }
+            });
+        });
+    if !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        choice = PromptChoice::Cancel;
+    }
+    choice
+}
+
+/// Joins items with commas and " and " before the last item.
+fn join_list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [only] => only.clone(),
+        [first, second] => format!("{first} and {second}"),
+        [head @ .., last] => format!("{}, and {last}", head.join(", ")),
+    }
+}
+
 /// The level of a notice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoticeLevel {

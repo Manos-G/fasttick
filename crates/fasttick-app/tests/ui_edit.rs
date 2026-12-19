@@ -1718,3 +1718,198 @@ fn the_find_button_of_a_port_shows_the_nodes_that_use_its_key() {
     // Not the node named check_blocked (its key is "blocked").
     assert!(!marked.contains(&"check_blocked".to_owned()), "{marked:?}");
 }
+
+#[test]
+fn rename_subtree_port_everywhere_or_only_on_parent_node() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rename_port.xml");
+    let initial = r#"<root BTCPP_format="4" main_tree_to_execute="Main">
+  <BehaviorTree ID="Main">
+    <Sequence name="root_seq">
+      <SubTree ID="Pick" name="pick_call" target="{pose}"/>
+      <SubTree ID="Pick" name="pick_call_2" target="{other_pose}"/>
+    </Sequence>
+  </BehaviorTree>
+  <BehaviorTree ID="Pick">
+    <Sequence _skipIf="target == 0">
+      <Action ID="MoveTo" goal="{target}"/>
+    </Sequence>
+  </BehaviorTree>
+  <TreeNodesModel>
+    <SubTree ID="Pick">
+      <inout_port name="target"/>
+    </SubTree>
+  </TreeNodesModel>
+</root>
+"#;
+    std::fs::write(&path, initial).unwrap();
+    let options = StartOptions {
+        open: vec![path],
+        theme: Some(ThemeChoice::Light),
+        mode: Some(Mode::Edit),
+        connect: None,
+    };
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1400.0, 900.0))
+        .with_theme(egui::Theme::Light)
+        .with_max_steps(64)
+        .with_step_dt(1.0 / 30.0)
+        .build_eframe(move |cc| FastTickApp::new(cc, options));
+    harness.run();
+    command(&mut harness, Command::FitToView);
+
+    // 1. Rename everywhere in the SubTree (default option) also updates other
+    // SubTree instances.
+    select(&mut harness, "pick_call");
+    harness.get_by_role_and_label(Role::Button, "rename").click();
+    harness.run();
+    assert!(input(&harness, "Port name").is_focused());
+    harness.get_by_label_contains(
+        "Updates 2 places in Pick, 1 other SubTree instance, and its declared model.",
+    );
+    type_into(&mut harness, Field::Label("Port name"), "goal_pose", true);
+    harness.get_by_role_and_label(Role::Button, "Rename").click();
+    harness.run();
+
+    let text = xml(&harness);
+    assert!(
+        text.contains(r#"<SubTree ID="Pick" name="pick_call" goal_pose="{pose}"/>"#),
+        "{text}"
+    );
+    assert!(
+        text.contains(r#"<SubTree ID="Pick" name="pick_call_2" goal_pose="{other_pose}"/>"#),
+        "{text}"
+    );
+    assert!(text.contains(r#"_skipIf="goal_pose == 0""#), "{text}");
+    assert!(text.contains(r#"goal="{goal_pose}""#), "{text}");
+    assert!(text.contains(r#"<inout_port name="goal_pose"/>"#), "{text}");
+
+    // Undo restores everything (including other SubTree instances) in one step.
+    command(&mut harness, Command::Undo);
+    assert_eq!(xml(&harness), initial);
+
+    // 2. Rename only on the parent SubTree node leaves other instances and the
+    // target tree untouched.
+    select(&mut harness, "pick_call");
+    harness.get_by_role_and_label(Role::Button, "rename").click();
+    harness.run();
+    harness.get_by_label("Only this SubTree node").click();
+    harness.run();
+    type_into(&mut harness, Field::Label("Port name"), "local_only", true);
+    harness.get_by_role_and_label(Role::Button, "Rename").click();
+    harness.run();
+
+    let text = xml(&harness);
+    assert!(
+        text.contains(r#"<SubTree ID="Pick" name="pick_call" local_only="{pose}"/>"#),
+        "{text}"
+    );
+    assert!(
+        text.contains(r#"<SubTree ID="Pick" name="pick_call_2" target="{other_pose}"/>"#),
+        "{text}"
+    );
+    // Target tree and its declared model stay untouched.
+    assert!(text.contains(r#"_skipIf="target == 0""#), "{text}");
+    assert!(text.contains(r#"goal="{target}""#), "{text}");
+    assert!(text.contains(r#"<inout_port name="target"/>"#), "{text}");
+}
+
+#[test]
+fn tree_list_collapses_file_groups_individually_and_all_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a.xml");
+    let b = dir.path().join("b.xml");
+    std::fs::write(
+        &a,
+        r#"<root BTCPP_format="4" main_tree_to_execute="Main">
+  <BehaviorTree ID="Main"><AlwaysSuccess/></BehaviorTree>
+  <BehaviorTree ID="HelperA"><AlwaysSuccess/></BehaviorTree>
+</root>
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        &b,
+        r#"<root BTCPP_format="4">
+  <BehaviorTree ID="Other"><AlwaysSuccess/></BehaviorTree>
+  <BehaviorTree ID="HelperB"><AlwaysSuccess/></BehaviorTree>
+</root>
+"#,
+    )
+    .unwrap();
+    let project_path = dir.path().join("p.ftproj");
+    let mut project = fasttick_core::project::Project::open_xml(&a).unwrap();
+    project.add_file(&b).unwrap();
+    project.save_as(&project_path).unwrap();
+
+    let options = StartOptions {
+        open: vec![project_path],
+        theme: Some(ThemeChoice::Light),
+        mode: Some(Mode::Edit),
+        connect: None,
+    };
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1400.0, 900.0))
+        .with_max_steps(64)
+        .with_step_dt(1.0 / 30.0)
+        .build_eframe(move |cc| FastTickApp::new(cc, options));
+    harness.run();
+
+    // Initially all file groups are expanded.
+    tree_list_header(&harness, "a.xml");
+    tree_list_header(&harness, "b.xml");
+    harness.get_by_role_and_label(Role::Button, "HelperA");
+    harness.get_by_role_and_label(Role::Button, "HelperB");
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Expand all")
+            .accesskit_node()
+            .is_disabled()
+    );
+
+    // Click "a.xml" header in the left panel to collapse only a.xml.
+    let canvas = harness.get_by_role(Role::Tree).rect();
+    harness
+        .query_all(egui_kittest::kittest::by().label("a.xml"))
+        .find(|n| n.rect().max.x <= canvas.min.x)
+        .expect("a.xml header")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "HelperA")
+            .is_none(),
+        "a.xml should be collapsed"
+    );
+    harness.get_by_role_and_label(Role::Button, "HelperB");
+
+    // Collapse all collapses the remaining open file too.
+    harness
+        .get_by_role_and_label(Role::Button, "Collapse all")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "HelperA")
+            .is_none()
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "HelperB")
+            .is_none()
+    );
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Collapse all")
+            .accesskit_node()
+            .is_disabled()
+    );
+
+    // Expand all shows every file's trees again.
+    harness
+        .get_by_role_and_label(Role::Button, "Expand all")
+        .click();
+    harness.run();
+    harness.get_by_role_and_label(Role::Button, "HelperA");
+    harness.get_by_role_and_label(Role::Button, "HelperB");
+}

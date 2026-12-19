@@ -133,6 +133,12 @@ pub enum CommandError {
     /// A `<SubTree>` node needs a target tree ID.
     #[error("a SubTree node needs the ID of a tree; add the tree from the tree list")]
     SubTreeNeedsTarget,
+    /// The node is not a `<SubTree>` node.
+    #[error("node {0} is not a SubTree node")]
+    NotASubTree(NodeId),
+    /// The node already has a port attribute with this name.
+    #[error("the node already has a port named \"{0}\"")]
+    PortAlreadyExists(String),
     /// The type ID cannot be an element name, and the kind is not known,
     /// so the explicit form cannot be used.
     #[error("the type ID \"{0}\" cannot be an XML element name, and its node kind is not known")]

@@ -124,6 +124,27 @@ impl Attribute {
         self.value = value.to_owned();
     }
 
+    /// Returns a copy of this attribute with a different name, keeping its
+    /// value, raw source text, quote, leading white space and `=` text.
+    pub fn renamed(&self, name: impl Into<String>) -> Attribute {
+        Attribute {
+            name: name.into(),
+            value: self.value.clone(),
+            raw: self.raw.clone(),
+            quote: self.quote,
+            leading: self.leading.clone(),
+            equals: self.equals.clone(),
+        }
+    }
+
+    /// Returns a copy of this attribute with a different value, keeping its
+    /// name, quote, leading white space and `=` text.
+    pub fn with_value(&self, value: &str) -> Attribute {
+        let mut copy = self.clone();
+        copy.set_value(value);
+        copy
+    }
+
     /// Returns the attribute name.
     pub fn name(&self) -> &str {
         &self.name

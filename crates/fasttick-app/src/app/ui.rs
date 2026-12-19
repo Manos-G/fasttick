@@ -601,6 +601,27 @@ impl FastTickApp {
                 }
             }
         }
+        if let Some(prompt) = &mut self.rename_port_prompt {
+            match dialogs::rename_port_prompt(ctx, prompt) {
+                PromptChoice::Open => {}
+                PromptChoice::Cancel => self.rename_port_prompt = None,
+                PromptChoice::Accept => {
+                    if let Some(prompt) = self.rename_port_prompt.take() {
+                        let new = prompt.value.trim().to_owned();
+                        self.run_edit(
+                            ctx,
+                            prompt.view,
+                            EditOp::RenameSubTreePort {
+                                node: prompt.node,
+                                old: prompt.old,
+                                new,
+                                scope: prompt.scope,
+                            },
+                        );
+                    }
+                }
+            }
+        }
         if let Some(form) = &mut self.connect_form {
             match dialogs::connect(ctx, form) {
                 ConnectChoice::Open => {}

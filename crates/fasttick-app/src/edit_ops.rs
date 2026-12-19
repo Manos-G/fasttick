@@ -115,6 +115,19 @@ pub enum EditOp {
         /// The value, or `None` to remove the attribute.
         value: Option<String>,
     },
+    /// Renames a port/remapping of a `<SubTree>` node, optionally updating
+    /// every occurrence of that key inside the target `<BehaviorTree>`.
+    RenameSubTreePort {
+        /// The `<SubTree>` node.
+        node: NodeId,
+        /// The old port name.
+        old: String,
+        /// The new port name.
+        new: String,
+        /// Whether to rename only on this `<SubTree>` node or also everywhere
+        /// in the target tree.
+        scope: fasttick_core::edit::RenamePortScope,
+    },
     /// Sets or removes a pre- or post-condition script.
     SetCondition {
         /// The node.
@@ -792,6 +805,45 @@ pub fn run(
             editor.edit_coalesced(key, |ed| {
                 ed.set_port_value(file, node, &port, value.as_deref())
             })?;
+        }
+        EditOp::RenameSubTreePort {
+            node,
+            old,
+            new,
+            scope,
+        } => {
+            let res = editor.edit(|ed| ed.rename_subtree_port(file, node, &old, &new, scope))?;
+            outcome.select = vec![node];
+            outcome.message = Some(match scope {
+                fasttick_core::edit::RenamePortScope::SubTreeNodeOnly => {
+                    format!("Renamed port {old} to {new} on this SubTree node.")
+                }
+                fasttick_core::edit::RenamePortScope::SubTreeAndTree => {
+                    let mut parts = Vec::new();
+                    let in_tree = res.total_in_tree();
+                    if in_tree > 0 {
+                        let noun = if in_tree == 1 { "use" } else { "uses" };
+                        parts.push(format!("{in_tree} {noun} in the SubTree"));
+                    }
+                    if res.other_call_sites_changed > 0 {
+                        let n = res.other_call_sites_changed;
+                        let noun = if n == 1 {
+                            "other SubTree instance"
+                        } else {
+                            "other SubTree instances"
+                        };
+                        parts.push(format!("{n} {noun}"));
+                    }
+                    if res.model_port_changed {
+                        parts.push("model".to_owned());
+                    }
+                    if parts.is_empty() {
+                        format!("Renamed port {old} to {new}.")
+                    } else {
+                        format!("Renamed port {old} to {new} ({} updated).", parts.join(", "))
+                    }
+                }
+            });
         }
         EditOp::SetCondition {
             node,
