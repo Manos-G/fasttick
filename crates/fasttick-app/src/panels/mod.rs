@@ -1,8 +1,10 @@
 //! Side panels. One function for each panel; [`show_panel`] picks it.
 
+pub mod agent;
 pub mod annotation_editor;
 pub mod blackboard;
 pub mod breakpoints;
+pub mod git;
 pub mod inspector;
 pub mod live_bar;
 pub mod node_editor;
@@ -47,6 +49,12 @@ pub struct PanelContext<'a> {
     pub keymap: &'a KeyMap,
     /// The canvas colours.
     pub palette: &'a CanvasPalette,
+    /// The Agent controller (for the right-side Agent panel).
+    pub agent: &'a mut crate::agent::AgentState,
+    /// The Git controller (for the Source Control & Git Graph panel).
+    pub git: &'a mut crate::git::GitState,
+    /// Remote robot URL of the active edit document, if it was opened from a robot.
+    pub remote_url: Option<String>,
     /// Requests to the app.
     pub actions: &'a mut Vec<AppAction>,
 }
@@ -57,6 +65,8 @@ pub fn show_panel(tab: Tab, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         Tab::Start => start::show(ui, cx),
         Tab::Trees => tree_list::show(ui, cx),
         Tab::Inspector => inspector::show(ui, cx),
+        Tab::Agent => agent::show(ui, cx),
+        Tab::Git => git::show(ui, cx),
         Tab::Palette => palette::show(ui, cx),
         Tab::Problems => problems::show(ui, cx),
         Tab::Xml => xml_view::show(ui, cx),

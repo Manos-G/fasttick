@@ -55,6 +55,14 @@ impl FastTickApp {
                     self.workspace.reveal_xml(view, file, node, true);
                     self.workspace.active_view = Some(view);
                 }
+                AppAction::Agent(action) => self.handle_agent_action(ctx, action),
+                AppAction::Git(action) => self.handle_git_action(ctx, action),
+                AppAction::SetDiffViewMode(doc_id, mode) => {
+                    if let Some(editor) = self.workspace.editor_mut(doc_id) {
+                        editor.set_diff_view_mode(mode);
+                    }
+                    self.workspace.refresh_editor_views();
+                }
                 AppAction::ProjectFile { view, purpose } => {
                     if !self.jobs.dialog_open() {
                         self.project_view = Some(view);
@@ -252,6 +260,9 @@ impl FastTickApp {
                 }
                 if let Some(message) = outcome.message {
                     self.notify(ctx, NoticeLevel::Info, message);
+                }
+                if let Some(doc_id) = self.workspace.view(view).map(|v| v.doc) {
+                    self.on_editor_mutated(doc_id);
                 }
             }
             Err(message) => self.notify(ctx, NoticeLevel::Warning, message),

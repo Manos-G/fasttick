@@ -1761,14 +1761,18 @@ fn rename_subtree_port_everywhere_or_only_on_parent_node() {
     // 1. Rename everywhere in the SubTree (default option) also updates other
     // SubTree instances.
     select(&mut harness, "pick_call");
-    harness.get_by_role_and_label(Role::Button, "rename").click();
+    harness
+        .get_by_role_and_label(Role::Button, "rename")
+        .click();
     harness.run();
     assert!(input(&harness, "Port name").is_focused());
     harness.get_by_label_contains(
         "Updates 2 places in Pick, 1 other SubTree instance, and its declared model.",
     );
     type_into(&mut harness, Field::Label("Port name"), "goal_pose", true);
-    harness.get_by_role_and_label(Role::Button, "Rename").click();
+    harness
+        .get_by_role_and_label(Role::Button, "Rename")
+        .click();
     harness.run();
 
     let text = xml(&harness);
@@ -1791,12 +1795,16 @@ fn rename_subtree_port_everywhere_or_only_on_parent_node() {
     // 2. Rename only on the parent SubTree node leaves other instances and the
     // target tree untouched.
     select(&mut harness, "pick_call");
-    harness.get_by_role_and_label(Role::Button, "rename").click();
+    harness
+        .get_by_role_and_label(Role::Button, "rename")
+        .click();
     harness.run();
     harness.get_by_label("Only this SubTree node").click();
     harness.run();
     type_into(&mut harness, Field::Label("Port name"), "local_only", true);
-    harness.get_by_role_and_label(Role::Button, "Rename").click();
+    harness
+        .get_by_role_and_label(Role::Button, "Rename")
+        .click();
     harness.run();
 
     let text = xml(&harness);

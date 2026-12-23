@@ -123,8 +123,9 @@ impl FastTickApp {
     }
 
     /// After a save: uploads the saved files that are local copies of
-    /// remote files.
+    /// remote files, and refreshes Git status if the Git panel is open.
     pub(super) fn after_save(&mut self, ctx: &egui::Context, saved: &[PathBuf]) {
+        self.on_files_saved_git(ctx);
         let items = self.remote.upload_items(saved, false);
         if items.is_empty() {
             return;

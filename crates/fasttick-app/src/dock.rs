@@ -29,6 +29,10 @@ pub enum Tab {
     Palette,
     /// The properties of the selected node.
     Inspector,
+    /// Optional AI agent panel with visual diff and robot/local editing.
+    Agent,
+    /// Optional VS Code–style Source Control, Git Graph, and Visual Git Diff panel.
+    Git,
     /// The blackboards of a running tree.
     Blackboard,
     /// The breakpoints.
@@ -62,10 +66,12 @@ pub enum Zone {
 
 impl Tab {
     /// All panel tabs (not documents and not the start page).
-    pub const PANELS: [Tab; 11] = [
+    pub const PANELS: [Tab; 13] = [
         Tab::Trees,
         Tab::Palette,
         Tab::Inspector,
+        Tab::Agent,
+        Tab::Git,
         Tab::Blackboard,
         Tab::Breakpoints,
         Tab::Problems,
@@ -85,6 +91,8 @@ impl Tab {
             Tab::Trees => "Trees",
             Tab::Palette => "Palette",
             Tab::Inspector => "Inspector",
+            Tab::Agent => "Agent",
+            Tab::Git => "Git",
             Tab::Blackboard => "Blackboard",
             Tab::Breakpoints => "Breakpoints",
             Tab::Problems => "Problems",
@@ -101,7 +109,9 @@ impl Tab {
         match self {
             Tab::Start | Tab::Document(_) => Zone::Center,
             Tab::Trees | Tab::Palette => Zone::Left,
-            Tab::Inspector | Tab::Blackboard | Tab::Breakpoints => Zone::Right,
+            Tab::Inspector | Tab::Agent | Tab::Git | Tab::Blackboard | Tab::Breakpoints => {
+                Zone::Right
+            }
             Tab::Problems
             | Tab::Xml
             | Tab::Search

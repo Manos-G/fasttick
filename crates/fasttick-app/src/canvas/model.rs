@@ -23,6 +23,7 @@ use fasttick_core::bt::annotations::{CanvasNoteInfo, GroupInfo};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+use fasttick_core::diff::NodeDiffKind;
 use fasttick_core::project::FileId;
 use fasttick_core::runtime::{InstanceIndex, NodeIndex, RuntimeTree, Uid};
 use fasttick_core::status::NodeStatus;
@@ -106,6 +107,8 @@ pub enum NodeSource {
     Runtime(NodeIndex),
     /// An element of a file of a project (edit mode).
     Xml(FileId, NodeId),
+    /// A synthetic ghost card representing a removed node in a visual diff.
+    DiffGhost(u32),
 }
 
 /// The position of a condition attribute in the order of BT.CPP: the
@@ -217,6 +220,8 @@ pub struct Decorations {
     pub search_match: bool,
     /// True if the node is selected.
     pub selected: bool,
+    /// Visual diff status when a diff overlay is active.
+    pub diff: Option<NodeDiffKind>,
 }
 
 /// Display text and size of a node card. [`super::card::measure_tree`]
@@ -325,6 +330,8 @@ pub struct CanvasNode {
     pub hidden_groups: Vec<u32>,
     /// The decorations.
     pub deco: Decorations,
+    /// Human-readable field-level diff details (for Modified nodes in diff view).
+    pub diff_details: Vec<String>,
     /// Display text and size. Empty until the canvas measures the tree.
     pub card: CardText,
 }
@@ -355,6 +362,7 @@ impl CanvasNode {
             group: None,
             hidden_groups: Vec::new(),
             deco: Decorations::default(),
+            diff_details: Vec::new(),
             card: CardText::default(),
         }
     }
@@ -903,11 +911,13 @@ impl CanvasTree {
     pub fn copy_decorations_from(&mut self, old: &CanvasTree) {
         for node in &mut self.nodes {
             if let Some(old_id) = old.find_source(node.source) {
-                // The builder sets the problem markers of the new tree; they
-                // describe the new document.
+                // The builder sets the problem and diff markers of the new tree;
+                // they describe the new document.
                 let problem = node.deco.problem;
+                let diff = node.deco.diff;
                 node.deco = old.nodes[old_id.index()].deco;
                 node.deco.problem = problem;
+                node.deco.diff = diff;
             }
         }
     }

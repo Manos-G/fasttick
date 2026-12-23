@@ -3422,6 +3422,14 @@ fn paint_card(
             );
             shapes.push(Shape::rect_filled(band, CornerRadius::ZERO, category_color));
         }
+        if let Some(diff_kind) = deco.diff {
+            shapes.push(Shape::rect_stroke(
+                screen.expand(1.5),
+                r,
+                Stroke::new(2.0, paint::diff_color(diff_kind, palette)),
+                StrokeKind::Outside,
+            ));
+        }
         if deco.selected {
             shapes.push(Shape::rect_stroke(
                 screen.expand(2.0),
@@ -3442,7 +3450,14 @@ fn paint_card(
     }
 
     let geometry = CardGeometry::of(&node.card);
-    let card_fill = if deco.status == NodeStatus::Running {
+    let diff_removed = deco.diff == Some(fasttick_core::diff::NodeDiffKind::Removed);
+    let card_fill = if let Some(diff_kind) = deco.diff {
+        mix(
+            palette.card,
+            paint::diff_color(diff_kind, palette),
+            if palette.dark { 0.16 } else { 0.10 },
+        )
+    } else if deco.status == NodeStatus::Running {
         mix(
             palette.card,
             palette.running,
@@ -3451,7 +3466,7 @@ fn paint_card(
     } else {
         palette.card
     };
-    let alpha = if skipped { 0.55 } else { 1.0 };
+    let alpha = if skipped || diff_removed { 0.6 } else { 1.0 };
 
     // Collapsed SubTree: two cards behind this one.
     if node.is_collapsed_subtree() {
@@ -3848,6 +3863,35 @@ fn paint_card(
         }
     }
 
+    // Diff outline and badge (top-left corner).
+    if let Some(diff_kind) = deco.diff {
+        let diff_col = paint::diff_color(diff_kind, palette);
+        shapes.push(Shape::rect_stroke(
+            screen.expand(1.0),
+            r,
+            Stroke::new(2.0, diff_col),
+            StrokeKind::Outside,
+        ));
+        if diff_kind == fasttick_core::diff::NodeDiffKind::Removed {
+            let y = screen.min.y + (card::PAD_TOP + card::LABEL_LINE * 0.5) * zoom;
+            shapes.push(Shape::line_segment(
+                [
+                    pos2(screen.min.x + (card::BAND + 4.0) * zoom, y),
+                    pos2(screen.max.x - 6.0 * zoom, y),
+                ],
+                Stroke::new((1.5 * zoom).clamp(1.0, 2.5), diff_col.gamma_multiply(0.85)),
+            ));
+        }
+        let badge_r = (7.5 * zoom).clamp(4.5, 9.5);
+        paint::diff_marker(
+            shapes,
+            pos2(screen.min.x + 1.0, screen.min.y + 1.0),
+            badge_r,
+            diff_kind,
+            palette,
+        );
+    }
+
     // Problem marker (top-right corner).
     if let Some(problem) = deco.problem {
         let radius = (7.0 * zoom).clamp(4.0, 9.0);
@@ -4082,6 +4126,36 @@ fn show_tooltip(
         );
         if let Some(description) = &node.description {
             ui.label(description);
+        }
+        if let Some(diff_kind) = node.deco.diff {
+            let color = paint::diff_color(diff_kind, palette);
+            let title = match diff_kind {
+                fasttick_core::diff::NodeDiffKind::Added => "Diff: Added node",
+                fasttick_core::diff::NodeDiffKind::Modified => "Diff: Modified node",
+                fasttick_core::diff::NodeDiffKind::Moved => "Diff: Moved node",
+                fasttick_core::diff::NodeDiffKind::MovedAndModified => {
+                    "Diff: Moved & Modified node"
+                }
+                fasttick_core::diff::NodeDiffKind::Removed => "Diff: Removed node",
+            };
+            ui.add_space(4.0);
+            egui::Frame::new()
+                .fill(color.gamma_multiply(if palette.dark { 0.18 } else { 0.10 }))
+                .stroke(Stroke::new(1.0, color))
+                .corner_radius(4.0)
+                .inner_margin(6.0)
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new(title).strong().color(color));
+                    for line in &node.diff_details {
+                        let is_move = line.starts_with("moved:") || line.starts_with("reordered:");
+                        let text = egui::RichText::new(line).small().monospace();
+                        if is_move {
+                            ui.label(text.strong().color(palette.accent));
+                        } else {
+                            ui.label(text);
+                        }
+                    }
+                });
         }
         if let Some(note) = &node.note {
             ui.add_space(2.0);

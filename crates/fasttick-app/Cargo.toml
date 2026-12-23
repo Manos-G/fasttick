@@ -43,6 +43,7 @@ assets = [
 
 [dependencies]
 fasttick-core.workspace = true
+fasttick-mcp.workspace = true
 fasttick-protocol.workspace = true
 fasttick-log.workspace = true
 anyhow.workspace = true

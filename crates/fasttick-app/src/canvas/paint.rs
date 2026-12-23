@@ -303,6 +303,91 @@ pub fn problem_marker(
     ));
 }
 
+/// The colour for a visual diff kind.
+pub fn diff_color(kind: fasttick_core::diff::NodeDiffKind, palette: &CanvasPalette) -> Color32 {
+    use fasttick_core::diff::NodeDiffKind;
+    match kind {
+        NodeDiffKind::Added => palette.success,
+        NodeDiffKind::Modified | NodeDiffKind::MovedAndModified => palette.running,
+        NodeDiffKind::Moved => palette.accent,
+        NodeDiffKind::Removed => palette.failure,
+    }
+}
+
+/// A circular diff badge drawn with vector strokes (`+`, `-`, `~`, `->`, or dual `~` + `->`).
+pub fn diff_marker(
+    out: &mut Vec<Shape>,
+    center: Pos2,
+    radius: f32,
+    kind: fasttick_core::diff::NodeDiffKind,
+    palette: &CanvasPalette,
+) {
+    use fasttick_core::diff::NodeDiffKind;
+    if kind == NodeDiffKind::MovedAndModified {
+        // Dual badge: amber `~` (modified) + blue `->` (moved) side-by-side!
+        diff_marker(out, center, radius, NodeDiffKind::Modified, palette);
+        diff_marker(
+            out,
+            center + vec2(radius * 1.9, 0.0),
+            radius,
+            NodeDiffKind::Moved,
+            palette,
+        );
+        return;
+    }
+    let color = diff_color(kind, palette);
+    out.push(Shape::circle_filled(center, radius, color));
+    out.push(Shape::circle_stroke(
+        center,
+        radius,
+        Stroke::new((radius * 0.16).max(0.8), palette.card),
+    ));
+    let w = (radius * 0.28).max(1.1);
+    let stroke = Stroke::new(w, palette.on_color);
+    let r = radius * 0.52;
+    match kind {
+        NodeDiffKind::Added => {
+            out.push(Shape::line_segment(
+                [center + vec2(-r, 0.0), center + vec2(r, 0.0)],
+                stroke,
+            ));
+            out.push(Shape::line_segment(
+                [center + vec2(0.0, -r), center + vec2(0.0, r)],
+                stroke,
+            ));
+        }
+        NodeDiffKind::Removed => {
+            out.push(Shape::line_segment(
+                [center + vec2(-r, 0.0), center + vec2(r, 0.0)],
+                stroke,
+            ));
+        }
+        NodeDiffKind::Modified => {
+            unit_line(
+                out,
+                center,
+                r,
+                &[(-1.0, 0.2), (-0.35, -0.45), (0.35, 0.45), (1.0, -0.2)],
+                stroke,
+            );
+        }
+        NodeDiffKind::Moved => {
+            out.push(Shape::line_segment(
+                [center + vec2(-r, 0.0), center + vec2(r * 0.85, 0.0)],
+                stroke,
+            ));
+            unit_line(
+                out,
+                center,
+                r,
+                &[(0.15, -0.65), (0.85, 0.0), (0.15, 0.65)],
+                stroke,
+            );
+        }
+        NodeDiffKind::MovedAndModified => unreachable!(),
+    }
+}
+
 /// The edge style.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,

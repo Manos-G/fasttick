@@ -104,6 +104,147 @@ pub enum AppAction {
         /// The element.
         node: fasttick_core::xml::NodeId,
     },
+    /// An action from the right-side Agent panel.
+    Agent(AgentAction),
+    /// An action from the Git Source Control & Git Graph panel.
+    Git(GitAction),
+    /// Switch the active canvas comparison mode (`Diff` / `Original` / `Current`).
+    SetDiffViewMode(DocId, crate::editor::DiffViewMode),
+}
+
+/// Requests from the Agent panel to the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentAction {
+    /// Send a user instruction to the local CLI agent.
+    SendPrompt(String),
+    /// Stop the running CLI agent turn.
+    Stop,
+    /// Clear the Agent chat history and reset the CLI session.
+    ClearChat,
+    /// Accept the staged agent changes (optionally saving, and uploading if
+    /// the document is from a robot).
+    Accept {
+        /// True to save to disk (and upload to robot over SSH if remote).
+        save: bool,
+    },
+    /// Reject or revert the agent changes back to the pre-turn baseline.
+    Reject,
+    /// Show or hide the visual diff overlay on the canvas.
+    SetDiffOverlay(bool),
+    /// Start or restart the embedded MCP HTTP server.
+    RestartMcp,
+    /// Stop the embedded MCP HTTP server.
+    StopMcp,
+    /// Focus a change from the semantic diff list on the canvas.
+    RevealChange {
+        /// File containing the change.
+        file: fasttick_core::project::FileId,
+        /// Tree ID, if applicable.
+        tree_id: Option<String>,
+        /// Target XML node, if still present in the tree.
+        node: Option<fasttick_core::xml::NodeId>,
+    },
+}
+
+/// Requests from the Git panel (VS Code Source Control + Git Graph) to the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GitAction {
+    /// Refresh status, branches, tags, commit graph, and canvas diff baseline.
+    Refresh,
+    /// Toggle the Git visual diff overlay on the tree canvas.
+    SetDiffOnCanvas(bool),
+    /// Compare the live working tree against a ref (`HEAD`, `:0:`, branch, tag, or commit hash).
+    CompareWorkingAgainst {
+        /// Git ref spec.
+        git_ref: String,
+        /// Friendly label shown in the UI.
+        label: String,
+    },
+    /// Inspect the semantic + XML diff of a historical commit against its parent.
+    InspectCommitDiff {
+        /// Full commit hash.
+        hash: String,
+        /// Short commit hash.
+        short: String,
+        /// Commit subject.
+        subject: String,
+    },
+    /// Inspect a single changed file (staged vs HEAD, or working tree vs index).
+    InspectFileDiff {
+        /// Repo-relative POSIX path.
+        repo_path: String,
+        /// True for staged change, false for unstaged change.
+        staged: bool,
+    },
+    /// Stage one file.
+    StageFile(String),
+    /// Stage all changes.
+    StageAll,
+    /// Unstage one file.
+    UnstageFile(String),
+    /// Unstage all staged changes.
+    UnstageAll,
+    /// Discard unstaged changes to one file (or remove untracked file).
+    DiscardFile {
+        /// Repo-relative POSIX path.
+        repo_path: String,
+        /// True if untracked.
+        untracked: bool,
+    },
+    /// Discard all unstaged tracked changes.
+    DiscardAll,
+    /// Commit staged changes (or stage all first if nothing is staged).
+    Commit {
+        /// Commit message.
+        message: String,
+        /// Pass `--amend`.
+        amend: bool,
+        /// Stage all changes first (VS Code auto-stage behavior when index is empty).
+        stage_all_first: bool,
+        /// Push immediately after a successful commit (`Commit & Push`).
+        push_after: bool,
+    },
+    /// Fetch all remotes (`git fetch --all --prune`).
+    Fetch,
+    /// Pull from upstream (`git pull`).
+    Pull,
+    /// Push to upstream (`git push`).
+    Push,
+    /// Checkout an existing branch or commit hash.
+    Checkout(String),
+    /// Create and checkout a new branch.
+    CreateBranch {
+        /// New branch name.
+        name: String,
+        /// Optional base commit/ref (`None` = HEAD).
+        start_point: Option<String>,
+    },
+    /// Select a commit in Git Graph and load its full details + changed file list.
+    SelectCommit(String),
+    /// Cherry-pick a commit onto HEAD.
+    CherryPick(String),
+    /// Revert a commit cleanly (`git revert --no-edit`).
+    RevertCommit(String),
+    /// Merge a branch or commit into HEAD.
+    Merge(String),
+    /// Create a tag on a commit.
+    CreateTag {
+        /// Tag name.
+        name: String,
+        /// Commit hash.
+        hash: String,
+    },
+    /// Load more commits in Git Graph.
+    LoadMoreCommits,
+    /// Focus a semantic diff item on the canvas.
+    RevealChange {
+        /// File containing the change.
+        file: fasttick_core::project::FileId,
+        /// Tree ID, if applicable.
+        tree_id: Option<String>,
+        /// Target XML node, if present.
+        node: Option<fasttick_core::xml::NodeId>,
+    },
 }
 
 /// What a name prompt is for.

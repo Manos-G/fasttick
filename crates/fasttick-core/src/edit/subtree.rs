@@ -318,7 +318,12 @@ impl Editor<'_> {
                                         && let Some(rewritten) =
                                             rename_identifier(attr.value, old_name, new_name)
                                     {
-                                        value_edits.push((n, attr.name.to_owned(), rewritten, true));
+                                        value_edits.push((
+                                            n,
+                                            attr.name.to_owned(),
+                                            rewritten,
+                                            true,
+                                        ));
                                     }
                                 }
                                 AttributeClass::PreCondition(_)
@@ -326,7 +331,12 @@ impl Editor<'_> {
                                     if let Some(rewritten) =
                                         rename_identifier(attr.value, old_name, new_name)
                                     {
-                                        value_edits.push((n, attr.name.to_owned(), rewritten, true));
+                                        value_edits.push((
+                                            n,
+                                            attr.name.to_owned(),
+                                            rewritten,
+                                            true,
+                                        ));
                                     }
                                 }
                                 _ => {}
@@ -343,11 +353,13 @@ impl Editor<'_> {
                         }
                     }
                 }
-                model_port_edit = find_editable_subtree_model_port(project, file, tree_id, old_name)
-                    .filter(|&(mf, _)| {
-                        find_editable_subtree_model_port(project, file, tree_id, new_name)
-                            .is_none_or(|(other_f, _)| other_f != mf)
-                    });
+                model_port_edit = find_editable_subtree_model_port(
+                    project, file, tree_id, old_name,
+                )
+                .filter(|&(mf, _)| {
+                    find_editable_subtree_model_port(project, file, tree_id, new_name)
+                        .is_none_or(|(other_f, _)| other_f != mf)
+                });
             }
 
             // Apply value edits inside the target tree first, before renaming
@@ -504,10 +516,10 @@ pub fn count_subtree_port_uses(
                             uses.scripts += 1;
                         }
                     }
-                    AttributeClass::PreCondition(_) | AttributeClass::PostCondition(_) => {
-                        if count_identifier(attr.value, port) > 0 {
-                            uses.scripts += 1;
-                        }
+                    AttributeClass::PreCondition(_) | AttributeClass::PostCondition(_)
+                        if count_identifier(attr.value, port) > 0 =>
+                    {
+                        uses.scripts += 1;
                     }
                     _ => {}
                 }
@@ -777,7 +789,9 @@ mod tests {
             "{out}"
         );
         assert!(
-            out.contains(r#"<Move target="{target_pose}" same_literal="goal" root_ref="{@goal}"/>"#),
+            out.contains(
+                r#"<Move target="{target_pose}" same_literal="goal" root_ref="{@goal}"/>"#
+            ),
             "{out}"
         );
         assert!(out.contains(r#"<Pick goal="{target_pose}"/>"#), "{out}");
@@ -845,13 +859,7 @@ mod tests {
         let sub = find_tag(&project, main_file, "SubTree");
         let res = history
             .run(&mut project, |ed| {
-                ed.rename_subtree_port(
-                    main_file,
-                    sub,
-                    "x",
-                    "y",
-                    RenamePortScope::SubTreeAndTree,
-                )
+                ed.rename_subtree_port(main_file, sub, "x", "y", RenamePortScope::SubTreeAndTree)
             })
             .unwrap();
         assert_eq!(res.ports_changed, 2);

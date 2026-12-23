@@ -5,7 +5,7 @@ FastTick is a fast tree editor and debugger for
 It is a desktop application. Use it to write behavior trees, to debug a running
 executor, and to replay log files. All features are free.
 
-Status: version 0.1.6. See the [user guide](docs/USER_GUIDE.md) and the
+Status: version 0.1.7. See the [user guide](docs/USER_GUIDE.md) and the
 demo notes [M1](docs/demo/M1.md), [M2](docs/demo/M2.md),
 [M3](docs/demo/M3.md) and [M4](docs/demo/M4.md).
 
@@ -40,6 +40,16 @@ demo notes [M1](docs/demo/M1.md), [M2](docs/demo/M2.md),
   robot). FastTick uses the `ssh` program of the system and warns if a file
   changed on the robot. A command can restart the robot program after a
   save. Debug this robot connects live mode to the robot.
+- Built-in **VS Code–style Source Control & Git Graph** panel (local and
+  over SSH on robots) with staging, committing, branching, cherry-pick,
+  revert, merge, tagging, and live semantic visual diffs on the canvas.
+- Optional **AI Agent** panel with an embedded local/network **MCP server**
+  (`fasttick-mcp`), working on both local trees and remote robot files, with
+  **Manual approve** and **Auto** modes.
+- **Visual Tree Diff & Show Original** comparator: highlights added, edited,
+  moved, moved+edited (dual badge), and removed ghost nodes right on the
+  tree canvas, with one-click switching between **Diff View**,
+  **Show Original**, and **Current**.
 - Copies of unsaved changes: after a crash or a power cut, the next start
   offers to restore them.
 - Command search (Ctrl+Shift+P) for commands, trees, recent files and

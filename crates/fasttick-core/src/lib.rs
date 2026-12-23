@@ -15,6 +15,7 @@
 
 pub mod bt;
 pub mod builtin;
+pub mod diff;
 pub mod edit;
 mod fsio;
 pub mod layout;

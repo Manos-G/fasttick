@@ -32,6 +32,18 @@ pub enum SaveOutcome {
     NeedsPath,
 }
 
+/// How the tree canvas displays a document when a diff baseline is active.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DiffViewMode {
+    /// Current tree annotated with diff badges, borders, and removed ghost cards.
+    #[default]
+    Diff,
+    /// Read-only preview of the original tree from the comparison baseline.
+    Original,
+    /// Current tree without diff annotations.
+    Current,
+}
+
 /// One edit-mode document. See the [module documentation](self).
 #[derive(Debug)]
 pub struct EditorDoc {
@@ -40,6 +52,16 @@ pub struct EditorDoc {
     file: FileId,
     problems: Vec<Problem>,
     revision: u64,
+    /// Optional visual diff overlay (from Git or Agent).
+    diff_overlay: Option<fasttick_core::diff::ProjectDiff>,
+    /// Baseline XML texts keyed by `FileId` for "Show Original" preview.
+    diff_baseline: std::collections::BTreeMap<FileId, String>,
+    /// Friendly label for the comparison baseline (e.g. `"HEAD"`, `"v0.1.0"`, `"Agent baseline"`).
+    diff_baseline_label: Option<String>,
+    /// Active visual comparison mode (`Diff`, `Original`, or `Current`).
+    diff_view_mode: DiffViewMode,
+    /// Whether the visual diff overlay is shown on the canvas.
+    show_diff_overlay: bool,
 }
 
 impl EditorDoc {
@@ -51,6 +73,11 @@ impl EditorDoc {
             file,
             problems: Vec::new(),
             revision: 1,
+            diff_overlay: None,
+            diff_baseline: std::collections::BTreeMap::new(),
+            diff_baseline_label: None,
+            diff_view_mode: DiffViewMode::Diff,
+            show_diff_overlay: true,
         };
         editor.validate();
         editor
@@ -618,14 +645,256 @@ impl EditorDoc {
         Ok(())
     }
 
+    /// Sets or clears the visual diff overlay shown on the canvas.
+    pub fn set_diff_overlay(&mut self, diff: Option<fasttick_core::diff::ProjectDiff>) {
+        if self.diff_overlay != diff {
+            self.diff_overlay = diff;
+            if self.diff_overlay.is_none() {
+                self.diff_view_mode = DiffViewMode::Diff;
+            }
+            self.revision += 1;
+        }
+    }
+
+    /// Sets the visual diff overlay together with its baseline XMLs and display
+    /// label so the user can toggle "Show Original" right on the canvas.
+    pub fn set_diff_context(
+        &mut self,
+        diff: Option<fasttick_core::diff::ProjectDiff>,
+        baseline: std::collections::BTreeMap<FileId, String>,
+        label: Option<String>,
+    ) {
+        let changed = self.diff_overlay != diff
+            || self.diff_baseline != baseline
+            || self.diff_baseline_label != label;
+        if changed {
+            self.diff_overlay = diff;
+            self.diff_baseline = baseline;
+            self.diff_baseline_label = label;
+            if self.diff_overlay.is_none() && self.diff_baseline.is_empty() {
+                self.diff_view_mode = DiffViewMode::Diff;
+            }
+            self.revision += 1;
+        }
+    }
+
+    /// Clears the visual diff overlay and baseline comparison state.
+    pub fn clear_diff_context(&mut self) {
+        if self.diff_overlay.is_some()
+            || !self.diff_baseline.is_empty()
+            || self.diff_baseline_label.is_some()
+            || self.diff_view_mode != DiffViewMode::Diff
+        {
+            self.diff_overlay = None;
+            self.diff_baseline.clear();
+            self.diff_baseline_label = None;
+            self.diff_view_mode = DiffViewMode::Diff;
+            self.revision += 1;
+        }
+    }
+
+    /// The current visual diff overlay, if any.
+    pub fn diff_overlay(&self) -> Option<&fasttick_core::diff::ProjectDiff> {
+        self.diff_overlay.as_ref()
+    }
+
+    /// Display label of the comparison baseline (e.g. `"HEAD"`, `"v0.1.0"`, `"Agent baseline"`).
+    pub fn diff_baseline_label(&self) -> Option<&str> {
+        self.diff_baseline_label.as_deref()
+    }
+
+    /// True if a baseline snapshot is loaded for "Show Original" comparison.
+    pub fn has_diff_baseline(&self) -> bool {
+        self.diff_baseline_label.is_some() && !self.diff_baseline.is_empty()
+    }
+
+    /// Active diff view mode (`Diff`, `Original`, or `Current`).
+    pub fn diff_view_mode(&self) -> DiffViewMode {
+        self.diff_view_mode
+    }
+
+    /// Switches between `Diff`, `Original` (baseline preview), and `Current`.
+    pub fn set_diff_view_mode(&mut self, mode: DiffViewMode) {
+        let effective = if mode == DiffViewMode::Original && !self.has_diff_baseline() {
+            DiffViewMode::Diff
+        } else {
+            mode
+        };
+        if self.diff_view_mode != effective {
+            self.diff_view_mode = effective;
+            self.revision += 1;
+        }
+    }
+
+    /// True if the visual diff overlay is enabled on the canvas.
+    pub fn show_diff_overlay(&self) -> bool {
+        self.show_diff_overlay
+    }
+
+    /// Toggles whether the visual diff overlay is painted on the canvas.
+    pub fn set_show_diff_overlay(&mut self, show: bool) {
+        if self.show_diff_overlay != show {
+            self.show_diff_overlay = show;
+            if show && self.diff_view_mode == DiffViewMode::Current {
+                self.diff_view_mode = DiffViewMode::Diff;
+            }
+            self.revision += 1;
+        }
+    }
+
+    /// Runs an MCP tool call directly against this document's project and undo
+    /// history, re-validating and bumping the revision when the project changes.
+    pub fn run_mcp_tool(
+        &mut self,
+        name: &str,
+        args: serde_json::Value,
+        baseline: &std::collections::BTreeMap<FileId, String>,
+        context: &fasttick_mcp::tools::ToolContext,
+        save_handler: Option<fasttick_mcp::tools::SaveHandler<'_>>,
+    ) -> fasttick_mcp::protocol::ToolResult {
+        let before_undo = self.history.undo_len();
+        let before_redo = self.history.redo_len();
+        let mut target = fasttick_mcp::tools::ToolTarget {
+            project: &mut self.project,
+            history: &mut self.history,
+            baseline,
+            context,
+            save_handler,
+        };
+        let res = fasttick_mcp::tools::execute_tool(&mut target, name, args);
+        if self.history.undo_len() != before_undo || self.history.redo_len() != before_redo {
+            self.changed();
+        }
+        res
+    }
+
+    /// Current undo stack depth.
+    pub fn undo_len(&self) -> usize {
+        self.history.undo_len()
+    }
+
+    /// Reverts back to a pre-turn baseline: first tries undoing cleanly down to
+    /// `baseline_undo_len` (preserving earlier undo history and exact dirty
+    /// marks), falling back to restoring the baseline XML texts if needed.
+    pub fn revert_to_baseline(
+        &mut self,
+        baseline_undo_len: Option<usize>,
+        baseline: &std::collections::BTreeMap<FileId, String>,
+    ) -> Result<(), String> {
+        if let Some(target_len) = baseline_undo_len
+            && self.history.undo_len() >= target_len
+        {
+            let mut ok = true;
+            while self.history.undo_len() > target_len {
+                if self.history.undo(&mut self.project).is_err() {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok {
+                let matches = baseline.iter().all(|(&fid, xml)| {
+                    self.project
+                        .file(fid)
+                        .is_some_and(|f| f.to_xml_string() == *xml)
+                });
+                if matches {
+                    self.changed();
+                    return Ok(());
+                }
+            }
+        }
+        self.restore_baseline_xmls(baseline)
+    }
+
+    /// Restores files to exact XML snapshots (for rejecting/reverting an agent
+    /// diff back to its baseline) while preserving the project files.
+    pub fn restore_baseline_xmls(
+        &mut self,
+        baseline: &std::collections::BTreeMap<FileId, String>,
+    ) -> Result<(), String> {
+        let mut changed_any = false;
+        for (&file_id, xml) in baseline {
+            let Some(current) = self.project.file(file_id).map(|f| f.to_xml_string()) else {
+                continue;
+            };
+            if current != *xml {
+                self.project
+                    .restore_file_text(file_id, xml)
+                    .map_err(|e| e.to_string())?;
+                changed_any = true;
+            }
+        }
+        if changed_any {
+            self.history = History::new();
+            self.changed();
+        }
+        Ok(())
+    }
+
+    /// Reloads any project files whose on-disk content changed (e.g. after
+    /// `git checkout`, `git pull`, or discarding file changes).
+    pub fn reload_from_disk(&mut self) -> Result<bool, String> {
+        let mut updates = Vec::new();
+        for (fid, _role, bt) in self.project.files() {
+            let Some(path) = bt.path() else {
+                continue;
+            };
+            let Ok(disk) = std::fs::read_to_string(path) else {
+                continue;
+            };
+            if disk != bt.to_xml_string() {
+                updates.push((fid, disk));
+            }
+        }
+        if updates.is_empty() {
+            return Ok(false);
+        }
+        for (fid, text) in updates {
+            self.project
+                .restore_file_text(fid, &text)
+                .map_err(|e| e.to_string())?;
+            if let Some(bt) = self.project.file_mut(fid) {
+                bt.mark_saved();
+            }
+        }
+        self.history = History::new();
+        self.changed();
+        Ok(true)
+    }
+
     /// Builds the canvas tree of a tree (a tree index, see
-    /// [`EditorDoc::tree_refs`]), with the problem markers.
+    /// [`EditorDoc::tree_refs`]), with the problem markers and optional visual
+    /// diff overlay — or the exact baseline tree when [`DiffViewMode::Original`]
+    /// is selected.
     pub fn build_canvas(&self, tree_index: usize, expansion: &Expansion) -> CanvasTree {
         let r = self.tree_ref(tree_index).unwrap_or(TreeRef {
             file: self.file,
             index: 0,
         });
-        let mut tree = CanvasTree::from_project(&self.project, r.file, r.index, expansion);
+        if self.diff_view_mode == DiffViewMode::Original && self.has_diff_baseline() {
+            let tid = self
+                .project
+                .tree(r)
+                .map(|t| t.id.as_str())
+                .unwrap_or("MainTree");
+            let xml = self
+                .diff_baseline
+                .get(&r.file)
+                .map(String::as_str)
+                .unwrap_or("");
+            return CanvasTree::from_baseline_xml(&self.project, r.file, tid, xml);
+        }
+        let project_diff = self
+            .diff_overlay
+            .as_ref()
+            .filter(|_| self.show_diff_overlay && self.diff_view_mode == DiffViewMode::Diff);
+        let mut tree = CanvasTree::from_project_with_project_diff(
+            &self.project,
+            r.file,
+            r.index,
+            expansion,
+            project_diff,
+        );
         // A problem in a folded part marks the folded node.
         tree.apply_problems_with(&self.problems, |file, node| {
             self.project.file(file)?.doc().parent(node)

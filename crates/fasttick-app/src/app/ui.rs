@@ -10,6 +10,8 @@ impl FastTickApp {
         self.handle_jobs(&ctx);
         self.handle_live(&ctx);
         self.handle_replay(&ctx);
+        self.handle_agent(&ctx);
+        self.handle_git(&ctx);
 
         // Closing the window with unsaved changes asks first.
         if ctx.input(|i| i.viewport().close_requested())
@@ -77,6 +79,9 @@ impl FastTickApp {
             loading: self.jobs.loading(),
             keymap: &self.keymap,
             palette,
+            agent: &mut self.agent,
+            git: &mut self.git,
+            remote_url: None,
             actions: &mut self.actions,
         };
         egui::Frame::NONE
@@ -161,6 +166,40 @@ impl FastTickApp {
         let active = self.active_view_in_mode();
         let enabled = active.is_some();
         let ctx = ui.ctx().clone();
+        if self.mode == Mode::Edit {
+            let open = dock::contains(&self.docks[self.mode.index()], Tab::Agent);
+            let btn = ui
+                .selectable_label(open, RichText::new("Agent").strong())
+                .on_hover_text("Toggle the optional right-side Agent panel");
+            if btn.clicked() {
+                let dock = &mut self.docks[self.mode.index()];
+                if open {
+                    dock::hide_panel(dock, Tab::Agent);
+                } else {
+                    dock::show_panel(dock, Tab::Agent);
+                }
+            }
+            let git_open = dock::contains(&self.docks[self.mode.index()], Tab::Git);
+            let changes = self.git.total_changes();
+            let git_label = if changes > 0 {
+                format!("Git ({changes})")
+            } else {
+                "Git".to_owned()
+            };
+            let git_btn = ui
+                .selectable_label(git_open, RichText::new(git_label).strong())
+                .on_hover_text("Toggle VS Code–style Source Control & Git Graph panel");
+            if git_btn.clicked() {
+                let dock = &mut self.docks[self.mode.index()];
+                if git_open {
+                    dock::hide_panel(dock, Tab::Git);
+                } else {
+                    dock::show_panel(dock, Tab::Git);
+                    self.refresh_git(&ctx);
+                }
+            }
+            ui.separator();
+        }
         let direction = active
             .and_then(|v| self.workspace.view(v))
             .map_or(self.settings.layout_direction, |v| v.canvas.direction());
@@ -499,6 +538,21 @@ impl FastTickApp {
                 widgets::status_dot(ui, palette.breakpoint);
                 ui.label(small("Stopped at a breakpoint".to_owned()));
             }
+            if let Some(repo) = &self.git.repo {
+                ui.separator();
+                let mut label = format!("git: {}", repo.branch);
+                if repo.ahead > 0 || repo.behind > 0 {
+                    label.push_str(&format!(" ↑{} ↓{}", repo.ahead, repo.behind));
+                }
+                if ui
+                    .add(egui::Button::new(small(label).color(palette.accent)).frame(false))
+                    .on_hover_text("Open Git Source Control & Graph")
+                    .clicked()
+                {
+                    let dock = &mut self.docks[self.mode.index()];
+                    dock::show_panel(dock, Tab::Git);
+                }
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(view) = active.and_then(|v| self.workspace.view(v)) {
                     let stats = view.canvas.stats();
@@ -534,6 +588,7 @@ impl FastTickApp {
         style.separator.extra = 4.0;
         style.tab_bar.corner_radius = egui::CornerRadius::same(4);
         style.tab_bar.show_scroll_bar_on_overflow = false;
+        let remote_url = self.active_remote_url().map(|u| u.to_string());
         let dock = &mut self.docks[mode.index()];
         let mut viewer = Viewer {
             mode,
@@ -544,6 +599,9 @@ impl FastTickApp {
             loading: self.jobs.loading(),
             keymap: &self.keymap,
             palette,
+            agent: &mut self.agent,
+            git: &mut self.git,
+            remote_url,
             actions: &mut self.actions,
             has_clipboard: self.clipboard.is_some(),
         };

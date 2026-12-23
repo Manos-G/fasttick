@@ -840,7 +840,10 @@ pub fn run(
                     if parts.is_empty() {
                         format!("Renamed port {old} to {new}.")
                     } else {
-                        format!("Renamed port {old} to {new} ({} updated).", parts.join(", "))
+                        format!(
+                            "Renamed port {old} to {new} ({} updated).",
+                            parts.join(", ")
+                        )
                     }
                 }
             });

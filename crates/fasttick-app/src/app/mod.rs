@@ -55,9 +55,11 @@ use crate::shortcuts::{ClipboardEvent, Command, KeyMap};
 use crate::theme::{self, CanvasPalette, ThemeChoice};
 use crate::widgets::{self, Icon};
 
+mod agent;
 mod background;
 mod commands;
 mod files;
+mod git;
 mod handlers;
 mod popups;
 mod recovery;
@@ -241,6 +243,8 @@ pub struct FastTickApp {
     add_popup: Option<crate::add_popup::AddPopup>,
     command_search: Option<crate::command_search::CommandSearch>,
     remote: crate::remote_ui::RemoteState,
+    agent: crate::agent::AgentState,
+    git: crate::git::GitState,
     recovery: Option<crate::recovery::Recovery>,
     recovery_offer: Vec<crate::recovery::Orphan>,
     recovery_failed: bool,
@@ -309,6 +313,8 @@ impl FastTickApp {
             add_popup: None,
             command_search: None,
             remote: crate::remote_ui::RemoteState::new(crate::remote::RemoteCache::default_root()),
+            agent: crate::agent::AgentState::default(),
+            git: crate::git::GitState::default(),
             recovery: None,
             recovery_offer: Vec::new(),
             recovery_failed: false,
@@ -595,6 +601,9 @@ struct Viewer<'a> {
     loading: &'a [LoadingFile],
     keymap: &'a KeyMap,
     palette: &'a CanvasPalette,
+    agent: &'a mut crate::agent::AgentState,
+    git: &'a mut crate::git::GitState,
+    remote_url: Option<String>,
     actions: &'a mut Vec<AppAction>,
     has_clipboard: bool,
 }
@@ -607,14 +616,179 @@ impl Viewer<'_> {
         };
         let doc_id = doc.id;
         let is_live = self.live_doc == Some(doc_id);
-        let edit_context = doc
-            .editor
-            .as_deref()
-            .filter(|_| doc.mode() == self.mode)
-            .map(|editor| EditMenuContext::new(view_id, editor, self.has_clipboard));
+        let diff_bar_info = doc.editor.as_deref().and_then(|editor| {
+            let has_diff = editor.diff_overlay().is_some_and(|d| !d.is_empty());
+            let has_base = editor.has_diff_baseline();
+            let show_bar = (has_diff && editor.show_diff_overlay())
+                || editor.diff_view_mode() == crate::editor::DiffViewMode::Original;
+            if !show_bar {
+                return None;
+            }
+            let counts = editor
+                .diff_overlay()
+                .map(|d| d.counts_detailed())
+                .unwrap_or((0, 0, 0, 0, 0));
+            Some((
+                editor.diff_view_mode(),
+                editor
+                    .diff_baseline_label()
+                    .unwrap_or("baseline")
+                    .to_owned(),
+                has_base,
+                counts,
+            ))
+        });
+        let viewing_original = diff_bar_info
+            .as_ref()
+            .is_some_and(|(m, _, _, _)| *m == crate::editor::DiffViewMode::Original);
+        let edit_context = (!viewing_original)
+            .then(|| {
+                doc.editor
+                    .as_deref()
+                    .filter(|_| doc.mode() == self.mode)
+                    .map(|editor| EditMenuContext::new(view_id, editor, self.has_clipboard))
+            })
+            .flatten();
         let editable = edit_context.is_some();
         // Statuses and markers of this frame, before the canvas draws.
         self.workspace.refresh_decorations(self.live, self.live_doc);
+
+        // Sleek comparison banner above the canvas when comparing against Git / Agent baseline.
+        if let Some((mode, label, has_base, (added, modified, moved, moved_mod, removed))) =
+            diff_bar_info
+        {
+            use crate::canvas::paint::diff_color;
+            use crate::editor::DiffViewMode;
+            use fasttick_core::diff::NodeDiffKind;
+            let banner_fill = if mode == DiffViewMode::Original {
+                self.palette
+                    .accent
+                    .gamma_multiply(if self.palette.dark { 0.22 } else { 0.13 })
+            } else {
+                ui.visuals().faint_bg_color
+            };
+            egui::Frame::NONE
+                .fill(banner_fill)
+                .stroke(egui::Stroke::new(
+                    1.0,
+                    ui.visuals().widgets.noninteractive.bg_stroke.color,
+                ))
+                .inner_margin(egui::Margin::symmetric(10, 4))
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        if mode == DiffViewMode::Original {
+                            ui.label(
+                                RichText::new(format!("Original ({label})  ·  read-only preview"))
+                                    .size(12.0)
+                                    .strong()
+                                    .color(self.palette.accent),
+                            );
+                        } else {
+                            ui.label(
+                                RichText::new(format!("Comparing vs {label}"))
+                                    .size(12.0)
+                                    .strong(),
+                            );
+                        }
+
+                        // Segmented comparator switcher: Diff | Original (<label>) | Current.
+                        let mut next_mode = mode;
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            if ui
+                                .selectable_label(
+                                    mode == DiffViewMode::Diff,
+                                    RichText::new("Diff View").size(11.5).strong(),
+                                )
+                                .on_hover_text(
+                                    "Show current tree with visual diff markers and removed ghosts",
+                                )
+                                .clicked()
+                            {
+                                next_mode = DiffViewMode::Diff;
+                            }
+                            if has_base
+                                && ui
+                                    .selectable_label(
+                                        mode == DiffViewMode::Original,
+                                        RichText::new(format!("Show Original ({label})"))
+                                            .size(11.5)
+                                            .strong(),
+                                    )
+                                    .on_hover_text(
+                                        "Switch canvas to view how the tree looked originally",
+                                    )
+                                    .clicked()
+                            {
+                                next_mode = DiffViewMode::Original;
+                            }
+                            if ui
+                                .selectable_label(
+                                    mode == DiffViewMode::Current,
+                                    RichText::new("Current").size(11.5),
+                                )
+                                .on_hover_text("Show current tree cleanly without diff markings")
+                                .clicked()
+                            {
+                                next_mode = DiffViewMode::Current;
+                            }
+                        });
+                        if next_mode != mode {
+                            self.actions
+                                .push(AppAction::SetDiffViewMode(doc_id, next_mode));
+                        }
+
+                        // Right-aligned live diff legend counters.
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 7.0;
+                            if removed > 0 {
+                                ui.label(
+                                    RichText::new(format!("-{removed} removed"))
+                                        .size(11.0)
+                                        .strong()
+                                        .color(diff_color(NodeDiffKind::Removed, self.palette)),
+                                );
+                            }
+                            if moved_mod > 0 {
+                                ui.label(
+                                    RichText::new(format!("~→{moved_mod} moved+edited"))
+                                        .size(11.0)
+                                        .strong()
+                                        .color(diff_color(
+                                            NodeDiffKind::MovedAndModified,
+                                            self.palette,
+                                        )),
+                                );
+                            }
+                            if moved > 0 {
+                                ui.label(
+                                    RichText::new(format!("→{moved} moved"))
+                                        .size(11.0)
+                                        .strong()
+                                        .color(diff_color(NodeDiffKind::Moved, self.palette)),
+                                );
+                            }
+                            if modified > 0 {
+                                ui.label(
+                                    RichText::new(format!("~{modified} edited"))
+                                        .size(11.0)
+                                        .strong()
+                                        .color(diff_color(NodeDiffKind::Modified, self.palette)),
+                                );
+                            }
+                            if added > 0 {
+                                ui.label(
+                                    RichText::new(format!("+{added} added"))
+                                        .size(11.0)
+                                        .strong()
+                                        .color(diff_color(NodeDiffKind::Added, self.palette)),
+                                );
+                            }
+                        });
+                    });
+                });
+        }
 
         let Some(view) = self.workspace.view_mut(view_id) else {
             return;
@@ -991,6 +1165,9 @@ impl TabViewer for Viewer<'_> {
                     loading: self.loading,
                     keymap: self.keymap,
                     palette: self.palette,
+                    agent: self.agent,
+                    git: self.git,
+                    remote_url: self.remote_url.clone(),
                     actions: self.actions,
                 };
                 panels::show_panel(other, ui, &mut cx);
@@ -1060,6 +1237,8 @@ impl eframe::App for FastTickApp {
     }
 
     fn on_exit(&mut self) {
+        self.agent.stop_turn();
+        self.agent.stop_mcp_server();
         self.live.shutdown();
         self.finish_recovery();
     }

@@ -21,6 +21,7 @@
 
 pub mod actions;
 pub mod add_popup;
+pub mod agent;
 pub mod app;
 pub mod canvas;
 pub mod command_search;
@@ -32,6 +33,7 @@ pub mod edit_ops;
 pub mod editor;
 pub mod fonts;
 pub mod fuzzy;
+pub mod git;
 pub mod jobs;
 pub mod live;
 pub mod model_dialog;

@@ -14,8 +14,10 @@
 
 use std::collections::HashSet;
 
+use fasttick_core::bt::BtFile;
 use fasttick_core::bt::NodeView;
 use fasttick_core::bt::annotations::{node_group, node_note, tree_groups, tree_notes};
+use fasttick_core::diff::{NodeDiffKind, ProjectDiff, RemovedNode, TreeDiff};
 use fasttick_core::models::NodeKind;
 use fasttick_core::project::{FileId, Project};
 use fasttick_core::validate::{Problem, Severity};
@@ -65,13 +67,19 @@ pub fn category_of_kind(kind: NodeKind) -> NodeCategory {
 }
 
 /// One step of the depth-first walk.
-enum Step {
+enum Step<'a> {
     /// Visit an element. `inline` is true inside an expanded SubTree.
     Visit {
         file: FileId,
         node: NodeId,
         parent: Option<CanvasNodeId>,
         inline: bool,
+    },
+    /// Insert a removed ghost subtree at its exact original sibling position.
+    Ghost {
+        rem: &'a RemovedNode,
+        parent: Option<CanvasNodeId>,
+        file: FileId,
     },
     /// Leave an expanded SubTree: pop its tree from the ancestry.
     Leave,
@@ -86,6 +94,128 @@ impl CanvasTree {
         file: FileId,
         tree_index: usize,
         expansion: &Expansion,
+    ) -> CanvasTree {
+        Self::from_project_with_project_diff(project, file, tree_index, expansion, None)
+    }
+
+    /// Like [`CanvasTree::from_project`], optionally overlaying a single
+    /// [`TreeDiff`].
+    pub fn from_project_with_diff(
+        project: &Project,
+        file: FileId,
+        tree_index: usize,
+        expansion: &Expansion,
+        diff: Option<&TreeDiff>,
+    ) -> CanvasTree {
+        Self::build_project_tree(project, file, tree_index, expansion, diff, None)
+    }
+
+    /// Like [`CanvasTree::from_project`], overlaying a full [`ProjectDiff`]
+    /// (including diff markers inside expanded inline `<SubTree>` nodes and
+    /// removed ghost cards placed at their original sibling slots).
+    pub fn from_project_with_project_diff(
+        project: &Project,
+        file: FileId,
+        tree_index: usize,
+        expansion: &Expansion,
+        project_diff: Option<&ProjectDiff>,
+    ) -> CanvasTree {
+        let top_diff = project_diff.and_then(|pd| {
+            let tid = project
+                .file(file)?
+                .index()
+                .trees
+                .get(tree_index)?
+                .id
+                .as_str();
+            pd.tree_diff(file, tid)
+        });
+        Self::build_project_tree(project, file, tree_index, expansion, top_diff, project_diff)
+    }
+
+    /// Builds a read-only preview [`CanvasTree`] from a baseline XML string
+    /// (for the "Show Original" before/after visual comparator).
+    pub fn from_baseline_xml(
+        project: &Project,
+        file: FileId,
+        tree_id: &str,
+        baseline_xml: &str,
+    ) -> CanvasTree {
+        let Ok(bt_file) = BtFile::parse(baseline_xml, None) else {
+            return CanvasTreeBuilder::new().finish(format!("{tree_id} (not in baseline)"));
+        };
+        let Some(entry) = bt_file.tree(tree_id) else {
+            return CanvasTreeBuilder::new().finish(format!("{tree_id} (new tree)"));
+        };
+        let doc = bt_file.doc();
+        let groups = tree_groups(doc, entry.element);
+        let notes = tree_notes(doc, entry.element);
+        let defined = |id: u32| groups.iter().any(|g| g.id == id);
+
+        let mut builder = CanvasTreeBuilder::new();
+        let mut seq = 200_000u32;
+        let mut roots: Vec<NodeId> = entry.root.iter().copied().collect();
+        roots.extend(entry.extra_roots.iter().copied());
+        let mut stack: Vec<(NodeId, Option<CanvasNodeId>)> =
+            roots.into_iter().rev().map(|r| (r, None)).collect();
+
+        while let Some((node_id, parent)) = stack.pop() {
+            let Some(view) = NodeView::new(doc, node_id) else {
+                continue;
+            };
+            let source = NodeSource::DiffGhost(seq);
+            seq = seq.wrapping_add(1);
+            let type_id = view.type_id().unwrap_or_default();
+            let label = view.instance_name().unwrap_or(type_id);
+            let mut canvas_node = CanvasNode::new(source, label, type_id);
+            canvas_node.inline = true;
+            canvas_node.note = node_note(doc, node_id).map(str::to_owned);
+            canvas_node.group = node_group(doc, node_id).filter(|id| defined(*id));
+            canvas_node.detached = parent.is_none() && Some(node_id) != entry.root;
+            canvas_node.ports = view
+                .ports()
+                .map(|(name, value)| PortLine {
+                    name: name.to_owned(),
+                    value: value.to_owned(),
+                })
+                .collect();
+            canvas_node.conditions = condition_lines(
+                view.pre_conditions()
+                    .map(|(c, script)| (c.attribute_name(), script))
+                    .chain(
+                        view.post_conditions()
+                            .map(|(c, script)| (c.attribute_name(), script)),
+                    ),
+            );
+            let children: Vec<NodeId> = view.children().map(|c| c.id()).collect();
+            let (category, inferred) = categorize(project, file, &view, children.len());
+            canvas_node.category = category;
+            canvas_node.category_inferred = inferred;
+            let lookup = ProjectCategories { project, file };
+            canvas_node.description = match view.subtree_id() {
+                Some(sub) => lookup
+                    .description(sub)
+                    .or_else(|| lookup.description("SubTree")),
+                None => view.type_id().and_then(|id| lookup.description(id)),
+            };
+            let id = builder.push(parent, canvas_node);
+            for child in children.into_iter().rev() {
+                stack.push((child, Some(id)));
+            }
+        }
+        let mut tree = builder.finish(entry.id.clone());
+        tree.groups = groups;
+        tree.notes = notes;
+        tree
+    }
+
+    fn build_project_tree<'a>(
+        project: &'a Project,
+        file: FileId,
+        tree_index: usize,
+        expansion: &Expansion,
+        diff: Option<&'a TreeDiff>,
+        project_diff: Option<&'a ProjectDiff>,
     ) -> CanvasTree {
         let Some(bt_file) = project.file(file) else {
             return CanvasTree::default();
@@ -114,10 +244,11 @@ impl CanvasTree {
         let defined = |id: u32| groups.iter().any(|g| g.id == id);
 
         let mut builder = CanvasTreeBuilder::new();
+        let mut ghost_seq = 0u32;
         // The trees of the expanded SubTrees on the current path, to stop
         // cycles: (file, tree ID).
         let mut ancestry: Vec<(FileId, String)> = vec![(file, title.clone())];
-        let mut stack: Vec<Step> = roots
+        let mut stack: Vec<Step<'a>> = roots
             .iter()
             .rev()
             .map(|&node| Step::Visit {
@@ -135,6 +266,10 @@ impl CanvasTree {
                     parent,
                     inline,
                 } => (file, node, parent, inline),
+                Step::Ghost { rem, parent, file } => {
+                    push_removed_ghost(&mut builder, parent, rem, project, file, &mut ghost_seq);
+                    continue;
+                }
                 Step::Leave => {
                     ancestry.pop();
                     continue;
@@ -146,11 +281,27 @@ impl CanvasTree {
             let Some(view) = NodeView::new(doc, node_id) else {
                 continue;
             };
+            let active_tree_diff: Option<&'a TreeDiff> = if !inline && node_file == file {
+                diff
+            } else if let Some(pd) = project_diff
+                && let Some((cur_file, cur_tid)) = ancestry.last()
+                && *cur_file == node_file
+            {
+                pd.tree_diff(node_file, cur_tid)
+            } else {
+                None
+            };
             let source = NodeSource::Xml(node_file, node_id);
             let type_id = view.type_id().unwrap_or_default();
             let label = view.instance_name().unwrap_or(type_id);
             let mut canvas_node = CanvasNode::new(source, label, type_id);
             canvas_node.inline = inline;
+            if let Some(tree_diff) = active_tree_diff
+                && let Some(nd) = tree_diff.nodes.get(&node_id)
+            {
+                canvas_node.deco.diff = Some(nd.kind);
+                canvas_node.diff_details = nd.detail_lines();
+            }
             canvas_node.note = node_note(doc, node_id).map(str::to_owned);
             if !inline {
                 canvas_node.group = node_group(doc, node_id).filter(|id| defined(*id));
@@ -261,13 +412,49 @@ impl CanvasTree {
                 builder.push(parent, canvas_node);
             } else {
                 let id = builder.push(parent, canvas_node);
-                for child in children.iter().rev() {
-                    stack.push(Step::Visit {
+                // Interleave removed ghost cards at their original `sibling_index`
+                // among surviving children so deleted nodes appear in-place!
+                let mut ghosts: Vec<&'a RemovedNode> = active_tree_diff
+                    .map(|td| {
+                        td.removed
+                            .iter()
+                            .filter(|rem| rem.anchor_parent == Some(node_id))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                ghosts.sort_by_key(|g| g.sibling_index);
+                let mut merged: Vec<Step<'a>> = children
+                    .iter()
+                    .map(|&child| Step::Visit {
                         file: node_file,
-                        node: *child,
+                        node: child,
                         parent: Some(id),
                         inline,
-                    });
+                    })
+                    .collect();
+                for (inserted, rem) in ghosts.into_iter().enumerate() {
+                    let slot = (rem.sibling_index).min(merged.len());
+                    let _ = inserted;
+                    merged.insert(
+                        slot,
+                        Step::Ghost {
+                            rem,
+                            parent: Some(id),
+                            file: node_file,
+                        },
+                    );
+                }
+                for item in merged.into_iter().rev() {
+                    stack.push(item);
+                }
+            }
+        }
+        // Root-level removed ghosts (when a root node or whole tree was removed).
+        if let Some(tree_diff) = diff {
+            let mut root_ghost_seq = 100_000u32;
+            for rem in &tree_diff.removed {
+                if rem.anchor_parent.is_none() {
+                    push_removed_ghost(&mut builder, None, rem, project, file, &mut root_ghost_seq);
                 }
             }
         }
@@ -342,6 +529,41 @@ impl CanvasTree {
             }
         }
         expansion
+    }
+}
+
+/// Inserts a removed node (and its removed descendants) as read-only red ghost
+/// cards anchored under `parent`.
+fn push_removed_ghost(
+    builder: &mut CanvasTreeBuilder,
+    parent: Option<CanvasNodeId>,
+    rem: &RemovedNode,
+    project: &Project,
+    file: FileId,
+    seq: &mut u32,
+) {
+    let source = NodeSource::DiffGhost(*seq);
+    *seq = seq.wrapping_add(1);
+    let mut node = CanvasNode::new(source, &rem.label, &rem.type_id);
+    node.inline = true;
+    node.detached = parent.is_none();
+    node.deco.diff = Some(NodeDiffKind::Removed);
+    node.ports = rem
+        .ports
+        .iter()
+        .map(|(k, v)| PortLine {
+            name: k.clone(),
+            value: v.clone(),
+        })
+        .collect();
+    node.conditions = condition_lines(rem.conditions.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    let lookup = ProjectCategories { project, file };
+    node.category = lookup
+        .category(&rem.type_id)
+        .unwrap_or(NodeCategory::Unknown);
+    let id = builder.push(parent, node);
+    for child in &rem.children {
+        push_removed_ghost(builder, Some(id), child, project, file, seq);
     }
 }
 

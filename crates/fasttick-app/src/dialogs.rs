@@ -344,11 +344,10 @@ impl RenamePortPrompt {
         if !fasttick_core::xml::is_valid_name(name) {
             return Some(format!("\"{name}\" is not a valid XML attribute name."));
         }
-        if self.has_on_node
-            && name != self.old
-            && self.existing_on_node.iter().any(|p| p == name)
-        {
-            return Some(format!("This SubTree node already has a port named {name}."));
+        if self.has_on_node && name != self.old && self.existing_on_node.iter().any(|p| p == name) {
+            return Some(format!(
+                "This SubTree node already has a port named {name}."
+            ));
         }
         None
     }
@@ -391,9 +390,7 @@ pub fn rename_port_prompt(ctx: &egui::Context, prompt: &mut RenamePortPrompt) ->
                     edit.request_focus();
                     prompt.focused = true;
                 }
-                if edit.lost_focus()
-                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                    && can_accept
+                if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && can_accept
                 {
                     choice = PromptChoice::Accept;
                 }
